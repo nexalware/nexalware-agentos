@@ -1,0 +1,313 @@
+[
+  {
+    "name": "chat/reply-model-and-usage",
+    "about": "A chat call returns the text, who answered, why it stopped and the tokens used.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "fake/echo",
+          "messages": [
+            {
+              "role": "user",
+              "text": "hello there"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "text": "hello there",
+            "model": "fake/echo",
+            "provider": "fake",
+            "finish_reason": "stop",
+            "usage": {
+              "input_tokens": 7,
+              "output_tokens": 4
+            },
+            "fallback": false,
+            "downgraded": false
+          }
+        }
+      }
+    ],
+    "expect_usage": [
+      {
+        "model": "fake/echo",
+        "attempt": 1,
+        "outcome": "ok",
+        "operation": "chat"
+      }
+    ]
+  },
+  {
+    "name": "chat/conversation-reaches-the-provider-in-order",
+    "about": "The system prompt, the whole history and the limits reach the provider unchanged.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "fake/echo",
+          "system": "Be brief.",
+          "max_tokens": 50,
+          "temperature": 0.5,
+          "stop": [
+            "END"
+          ],
+          "messages": [
+            {
+              "role": "user",
+              "text": "My name is Ada."
+            },
+            {
+              "role": "assistant",
+              "text": "Hi Ada."
+            },
+            {
+              "role": "user",
+              "text": "What is my name?"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "text": "What is my name?"
+          }
+        }
+      }
+    ],
+    "expect_upstream": [
+      {
+        "provider": "fake",
+        "model": "echo",
+        "body": {
+          "max_tokens": 50,
+          "temperature": 0.5,
+          "stop": [
+            "END"
+          ],
+          "messages": [
+            {
+              "role": "system",
+              "content": "Be brief."
+            },
+            {
+              "role": "user",
+              "content": "My name is Ada."
+            },
+            {
+              "role": "assistant",
+              "content": "Hi Ada."
+            },
+            {
+              "role": "user",
+              "content": "What is my name?"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "chat/tier-alias-picks-the-first-catalog-model",
+    "about": "A tier alias answers with the first usable model of that tier.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "nexalware/small",
+          "messages": [
+            {
+              "role": "user",
+              "text": "hi"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "model": "fake/echo",
+            "provider": "fake",
+            "fallback": false
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "chat/fallback-to-explicit-model",
+    "about": "When the model fails, the next fallback model answers with the same conversation.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "fake/down-1",
+          "fallback_models": [
+            "backup/echo"
+          ],
+          "messages": [
+            {
+              "role": "user",
+              "text": "still there?"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "text": "still there?",
+            "model": "backup/echo",
+            "provider": "backup",
+            "fallback": true
+          }
+        }
+      }
+    ],
+    "expect_usage": [
+      {
+        "model": "fake/down-1",
+        "attempt": 1,
+        "outcome": "upstream_unavailable"
+      },
+      {
+        "model": "backup/echo",
+        "attempt": 2,
+        "outcome": "ok"
+      }
+    ]
+  },
+  {
+    "name": "chat/empty-fallback-list-turns-fallback-off",
+    "about": "No fallback list means the engine's defaults; an empty list turns fallback off. SDKs must keep the two apart.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "fake/down-std",
+          "messages": [
+            {
+              "role": "user",
+              "text": "hi"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "model": "backup/echo-std",
+            "fallback": true
+          }
+        }
+      },
+      {
+        "action": "chat",
+        "params": {
+          "model": "fake/down-std",
+          "fallback_models": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "hi"
+            }
+          ]
+        },
+        "expect": {
+          "error": {
+            "code": "upstream_unavailable"
+          }
+        }
+      }
+    ],
+    "expect_usage": [
+      {
+        "model": "fake/down-std",
+        "outcome": "upstream_unavailable"
+      },
+      {
+        "model": "backup/echo-std",
+        "outcome": "ok"
+      },
+      {
+        "model": "fake/down-std",
+        "outcome": "upstream_unavailable"
+      }
+    ]
+  },
+  {
+    "name": "chat/same-tier-fallback",
+    "about": "When a tier's first model fails, the next model of the same tier answers, without downgrading.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "nexalware/standard",
+          "messages": [
+            {
+              "role": "user",
+              "text": "hi"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "model": "backup/echo-std",
+            "provider": "backup",
+            "fallback": true,
+            "downgraded": false
+          }
+        }
+      }
+    ],
+    "expect_usage": [
+      {
+        "model": "fake/down-std",
+        "attempt": 1,
+        "outcome": "upstream_unavailable"
+      },
+      {
+        "model": "backup/echo-std",
+        "attempt": 2,
+        "outcome": "ok"
+      }
+    ]
+  },
+  {
+    "name": "chat/no-silent-downgrade",
+    "about": "A failed tier is never answered by a lower tier unless the caller allows it.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {
+          "model": "nexalware/frontier",
+          "messages": [
+            {
+              "role": "user",
+              "text": "hi"
+            }
+          ]
+        },
+        "expect": {
+          "error": {
+            "code": "upstream_unavailable"
+          }
+        }
+      },
+      {
+        "action": "chat",
+        "params": {
+          "model": "nexalware/frontier",
+          "allow_downgrade": true,
+          "messages": [
+            {
+              "role": "user",
+              "text": "hi"
+            }
+          ]
+        },
+        "expect": {
+          "result": {
+            "model": "backup/echo-std",
+            "fallback": true,
+            "downgraded": true
+          }
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,269 @@
+package kernel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+
+	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/agentos/engine/internal/transport"
+)
+
+const stopTimeout = 10 * time.Second
+
+// Options configure a kernel.
+//
+// Fields:
+//
+//	Files: Where the settings are.
+//	Version: The engine version reported by Status.
+//	Modules: The features to run, in start order.
+//	Log: Where the engine logs.
+type Options struct {
+	Files   Files
+	Version string
+	Modules []Module
+	Log     *slog.Logger
+}
+
+// Kernel runs modules behind the AgentOS protocol.
+type Kernel struct {
+	opts    Options
+	mu      sync.Mutex
+	snap    Snapshot
+	listen  string
+	watched []string
+	stamps  map[string]stamp
+	started time.Time
+}
+
+// New creates a kernel; nothing starts until Run.
+func New(opts Options) *Kernel {
+	return &Kernel{opts: opts}
+}
+
+// Run starts every module, serves on the configured address until ctx ends, then stops
+// the modules in reverse order. A module that fails to start stops the engine with an
+// error naming it.
+func (k *Kernel) Run(ctx context.Context) error {
+	return k.run(ctx, nil)
+}
+
+// RunOn is Run on a listener the caller opened, e.g. an in-memory one in tests.
+func (k *Kernel) RunOn(ctx context.Context, listener net.Listener) error {
+	return k.run(ctx, listener)
+}
+
+// run boots the modules and serves on listener, or on the configured address when nil.
+func (k *Kernel) run(ctx context.Context, listener net.Listener) error {
+	snap, err := ReadSettings(k.opts.Files, k.opts.Modules)
+	if err != nil {
+		return err
+	}
+	k.snap, k.listen, k.started = snap, snap.Listen, time.Now()
+	if listener != nil {
+		k.listen = listener.Addr().Network() + ":" + listener.Addr().String()
+	}
+	var running []Module
+	for _, m := range k.opts.Modules {
+		if err := m.Start(ctx, k.env(m, snap)); err != nil {
+			k.stop(running)
+			return fmt.Errorf("module %s did not start: %w", m.Name(), err)
+		}
+		running = append(running, m)
+	}
+	defer k.stop(running)
+	k.stamps = k.snapshotStamps()
+
+	server, err := k.server()
+	if err != nil {
+		return err
+	}
+	if listener == nil {
+		if listener, err = transport.Listen(snap.Listen); err != nil {
+			return err
+		}
+	}
+	return k.serve(ctx, server, listener)
+}
+
+// serve answers calls on listener until ctx ends.
+func (k *Kernel) serve(ctx context.Context, server *grpc.Server, listener net.Listener) error {
+	go func() {
+		<-ctx.Done()
+		server.GracefulStop()
+	}()
+	names := make([]string, len(k.opts.Modules))
+	for i, m := range k.opts.Modules {
+		names[i] = m.Name()
+	}
+	k.opts.Log.Info("engine started", "version", k.opts.Version, "listen", k.listen, "modules", names)
+	if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		return err
+	}
+	k.opts.Log.Info("engine stopped")
+	return nil
+}
+
+// server builds the gRPC server with the engine token, reloads and every module's methods.
+func (k *Kernel) server() (*grpc.Server, error) {
+	authUnary, authStream := transport.TokenAuth(k.snap.Token)
+	reloadUnary := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		k.Check()
+		return next(ctx, req)
+	}
+	reloadStream := func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+		k.Check()
+		return next(srv, ss)
+	}
+	server := grpc.NewServer(
+		grpc.MaxRecvMsgSize(transport.MaxMessageBytes),
+		grpc.ChainUnaryInterceptor(authUnary, reloadUnary),
+		grpc.ChainStreamInterceptor(authStream, reloadStream),
+	)
+	r := NewRegistrar()
+	r.module = "kernel"
+	r.Engine(&core{kernel: k}, "Hello", "Status")
+	for _, m := range k.opts.Modules {
+		r.module = m.Name()
+		m.Register(r)
+	}
+	if err := r.Register(server); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+
+// Check reloads the settings if a watched file changed since the last check. Settings
+// that fail to load are reported once and the last working ones stay in force; a module
+// that rejects its new settings keeps its old ones.
+func (k *Kernel) Check() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.changed() {
+		return
+	}
+	snap, err := ReadSettings(k.opts.Files, k.opts.Modules)
+	if err != nil {
+		k.stamps = k.snapshotStamps()
+		k.opts.Log.Warn("configuration not reloaded; keeping the last working one", "error", err.Error())
+		return
+	}
+	if snap.Listen != k.snap.Listen || snap.Token != k.snap.Token {
+		k.opts.Log.Warn("engine.listen or the engine token changed; apply it with: nexalware agentos engine restart")
+		snap.Listen, snap.Token = k.snap.Listen, k.snap.Token
+	}
+	k.watched = nil
+	for _, m := range k.opts.Modules {
+		if err := m.Reload(k.env(m, snap)); err != nil {
+			k.opts.Log.Warn("module kept its last working settings", "module", m.Name(), "error", err.Error())
+		}
+	}
+	k.snap = snap
+	k.stamps = k.snapshotStamps()
+	k.opts.Log.Info("configuration reloaded")
+}
+
+// env builds what a module receives on Start and Reload.
+func (k *Kernel) env(m Module, snap Snapshot) Env {
+	return Env{
+		Settings: snap.Section(m.Name()),
+		Getenv:   snap.Getenv,
+		Log:      k.opts.Log.With("module", m.Name()),
+		Watch: func(path string) {
+			if path != "" && !slices.Contains(k.watched, path) {
+				k.watched = append(k.watched, path)
+			}
+		},
+	}
+}
+
+// stop stops modules in reverse start order, each within a time limit.
+func (k *Kernel) stop(running []Module) {
+	for _, m := range slices.Backward(running) {
+		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+		if err := m.Stop(ctx); err != nil {
+			k.opts.Log.Warn("module did not stop cleanly", "module", m.Name(), "error", err.Error())
+		}
+		cancel()
+	}
+}
+
+// stamp identifies a version of a file.
+type stamp struct {
+	modified time.Time
+	size     int64
+	exists   bool
+}
+
+// snapshotStamps records the watched files' current versions.
+func (k *Kernel) snapshotStamps() map[string]stamp {
+	paths := append([]string{k.opts.Files.Env, k.opts.Files.Config}, k.watched...)
+	stamps := make(map[string]stamp, len(paths))
+	for _, path := range paths {
+		stamps[path] = stampOf(path)
+	}
+	return stamps
+}
+
+// changed reports whether any watched file differs from its snapshot.
+func (k *Kernel) changed() bool {
+	for path, before := range k.stamps {
+		if stampOf(path) != before {
+			return true
+		}
+	}
+	return false
+}
+
+// stampOf reads a file's modification time and size.
+func stampOf(path string) stamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return stamp{}
+	}
+	return stamp{modified: info.ModTime(), size: info.Size(), exists: true}
+}
+
+// core serves the kernel's own methods: the protocol handshake and the engine's status.
+type core struct {
+	agentosv1.UnimplementedEngineServer
+	kernel *Kernel
+}
+
+// Hello agrees on a protocol version.
+func (c *core) Hello(_ context.Context, req *agentosv1.HelloRequest) (*agentosv1.HelloResponse, error) {
+	if !slices.Contains(req.GetProtocolVersions(), transport.ProtocolVersion) {
+		return nil, transport.Error(codes.FailedPrecondition, "protocol_mismatch",
+			"this engine speaks protocol "+transport.ProtocolVersion+"; upgrade the SDK or the engine")
+	}
+	return &agentosv1.HelloResponse{EngineVersion: c.kernel.opts.Version, ProtocolVersion: transport.ProtocolVersion}, nil
+}
+
+// Status reports the engine's version, address and each module's health.
+func (c *core) Status(context.Context, *agentosv1.StatusRequest) (*agentosv1.StatusResponse, error) {
+	k := c.kernel
+	res := &agentosv1.StatusResponse{
+		EngineVersion: k.opts.Version,
+		Listen:        k.listen,
+		StartedAtUnix: k.started.Unix(),
+		Pid:           int64(os.Getpid()),
+	}
+	for _, m := range k.opts.Modules {
+		st := m.Health()
+		res.Modules = append(res.Modules, &agentosv1.ModuleStatus{Name: m.Name(), State: string(st.State), Reason: st.Reason})
+		if filler, ok := m.(StatusFiller); ok {
+			filler.FillStatus(res)
+		}
+	}
+	return res, nil
+}

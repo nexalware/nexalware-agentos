@@ -1,0 +1,52 @@
+[
+  {
+    "name": "errors/unknown-model",
+    "about": "A model whose provider is not configured is model_not_found.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "nobody/x", "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "model_not_found", "message": {"$contains": "nobody"}}}
+      }
+    ]
+  },
+  {
+    "name": "errors/unknown-alias",
+    "about": "A tier alias that does not exist is model_not_found.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "nexalware/genius", "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "model_not_found"}}
+      }
+    ]
+  },
+  {
+    "name": "errors/invalid-request",
+    "about": "A request the engine cannot accept is invalid_request, and no provider is called.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "hi"}], "max_tokens": -1},
+        "expect": {"error": {"code": "invalid_request"}}
+      },
+      {
+        "action": "chat",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "hi"}], "stop": ["a", "b", "c", "d", "e"]},
+        "expect": {"error": {"code": "invalid_request"}}
+      }
+    ],
+    "expect_upstream": []
+  },
+  {
+    "name": "errors/rate-limited",
+    "about": "A provider's rate limit is upstream_rate_limited.",
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "fake/ratelimit", "fallback_models": [], "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "upstream_rate_limited"}}
+      }
+    ]
+  }
+]

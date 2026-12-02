@@ -1,0 +1,53 @@
+[
+  {
+    "name": "stream/pieces-in-order-then-finish",
+    "about": "A stream yields text pieces in order, then the finish reason and usage.",
+    "steps": [
+      {
+        "action": "stream",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "one two three"}]},
+        "expect": {"result": {
+          "pieces": ["one ", "two ", "three "], "text": "one two three ", "model": "fake/echo", "provider": "fake",
+          "finish_reason": "stop", "usage": {"input_tokens": 7, "output_tokens": 4}, "cancelled": false
+        }}
+      }
+    ],
+    "expect_usage": [{"model": "fake/echo", "outcome": "ok"}]
+  },
+  {
+    "name": "stream/cancel-stops-the-provider",
+    "about": "Cancelling a stream stops the call at the provider, so it stops costing money.",
+    "steps": [
+      {
+        "action": "stream",
+        "params": {"model": "fake/endless", "messages": [{"role": "user", "text": "count"}], "cancel_after_pieces": 2},
+        "expect": {"result": {"pieces": ["tick ", "tick "], "cancelled": true, "finish_reason": null}}
+      }
+    ],
+    "expect_usage": [{"model": "fake/endless", "outcome": "cancelled"}],
+    "expect_upstream": [{"provider": "fake", "model": "endless", "disconnected": true}]
+  },
+  {
+    "name": "stream/fallback-before-the-first-piece",
+    "about": "A stream falls back while no text has been sent yet.",
+    "steps": [
+      {
+        "action": "stream",
+        "params": {"model": "fake/down-1", "fallback_models": ["backup/echo"], "messages": [{"role": "user", "text": "hi there"}]},
+        "expect": {"result": {"text": "hi there ", "model": "backup/echo", "provider": "backup", "fallback": true}}
+      }
+    ]
+  },
+  {
+    "name": "stream/no-fallback-after-the-first-piece",
+    "about": "Once text was sent, a failure ends the stream with an error instead of switching models.",
+    "steps": [
+      {
+        "action": "stream",
+        "params": {"model": "fake/midway", "fallback_models": ["backup/echo"], "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "upstream_bad_response"}}
+      }
+    ],
+    "expect_usage": [{"model": "fake/midway", "outcome": "upstream_bad_response"}]
+  }
+]

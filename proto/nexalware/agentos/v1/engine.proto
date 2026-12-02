@@ -1,0 +1,292 @@
+syntax = "proto3";
+
+package nexalware.agentos.v1;
+
+option go_package = "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1;agentosv1";
+
+// Engine is the protocol between Nexalware AgentOS SDKs and the AgentOS engine.
+service Engine {
+  // Hello agrees on a protocol version.
+  rpc Hello(HelloRequest) returns (HelloResponse);
+
+  // ListModels lists catalog models and whether each is usable.
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse);
+
+  // Chat runs one completion on the best available model.
+  rpc Chat(ChatRequest) returns (ChatResponse);
+
+  // StreamChat streams one completion; fallback happens only before the first text.
+  rpc StreamChat(ChatRequest) returns (stream ChatEvent);
+
+  // Status reports the running engine's version and configuration.
+  rpc Status(StatusRequest) returns (StatusResponse);
+
+  // Transcribe turns a recording into text on the best available speech-to-text model.
+  rpc Transcribe(TranscribeRequest) returns (TranscribeResponse);
+
+  // Speak turns text into audio; a fallback model is used only if it has the voice and format.
+  rpc Speak(SpeakRequest) returns (SpeakResponse);
+}
+
+// HelloRequest identifies the SDK.
+//
+// Fields:
+//   protocol_versions: Versions the SDK speaks, e.g. ["v1"].
+message HelloRequest {
+  string sdk = 1;
+  string sdk_version = 2;
+  repeated string protocol_versions = 3;
+}
+
+// HelloResponse identifies the engine and the agreed protocol version.
+message HelloResponse {
+  string engine_version = 1;
+  string protocol_version = 2;
+}
+
+// Role is the author of a message.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_SYSTEM = 1;
+  ROLE_USER = 2;
+  ROLE_ASSISTANT = 3;
+}
+
+// Image is an inline image.
+//
+// Fields:
+//   data: Raw bytes, not base64.
+message Image {
+  string media_type = 1;
+  bytes data = 2;
+}
+
+// ContentPart is text or an image; images only in user messages.
+message ContentPart {
+  oneof part {
+    string text = 1;
+    Image image = 2;
+  }
+}
+
+// Message is one message of a conversation.
+message Message {
+  Role role = 1;
+  repeated ContentPart content = 2;
+}
+
+// FallbackModels replaces the configured fallbacks; empty turns fallback off.
+message FallbackModels {
+  repeated string models = 1;
+}
+
+// CallLabels are recorded on usage records.
+message CallLabels {
+  string user = 1;
+  string thread = 2;
+  string agent = 3;
+  string run = 4;
+}
+
+// ChatRequest asks for one completion.
+//
+// Fields:
+//   model: "<provider>/<model>" or a tier such as "nexalware/standard".
+//   stop: At most 4 strings.
+//   allow_downgrade: Let a lower tier answer.
+message ChatRequest {
+  string model = 1;
+  repeated Message messages = 2;
+  optional int32 max_tokens = 3;
+  optional double temperature = 4;
+  repeated string stop = 5;
+  FallbackModels fallback_models = 6;
+  bool allow_downgrade = 7;
+  CallLabels labels = 8;
+}
+
+// FinishReason says why generation stopped.
+enum FinishReason {
+  FINISH_REASON_UNSPECIFIED = 0;
+  FINISH_REASON_STOP = 1;
+  FINISH_REASON_LENGTH = 2;
+  FINISH_REASON_CONTENT_FILTER = 3;
+  FINISH_REASON_OTHER = 4;
+}
+
+// Usage counts tokens; cache reads and writes are part of input_tokens.
+message Usage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 cache_read_tokens = 3;
+  int64 cache_write_tokens = 4;
+}
+
+// ChatResponse is a completed reply.
+//
+// Fields:
+//   model: Model that answered.
+//   fallback: The first choice failed.
+//   downgraded: A lower tier answered.
+//   served_model: The provider's exact model version.
+message ChatResponse {
+  string id = 1;
+  string model = 2;
+  string provider = 3;
+  string text = 4;
+  FinishReason finish_reason = 5;
+  Usage usage = 6;
+  bool fallback = 7;
+  bool downgraded = 8;
+  string served_model = 9;
+}
+
+// ChatStarted is the first stream event, naming the model that answers.
+message ChatStarted {
+  string id = 1;
+  string model = 2;
+  string provider = 3;
+  bool fallback = 4;
+  bool downgraded = 5;
+}
+
+// TextDelta is a piece of reply text.
+message TextDelta {
+  string text = 1;
+}
+
+// ChatCompleted is the last event of a successful stream.
+message ChatCompleted {
+  FinishReason finish_reason = 1;
+  Usage usage = 2;
+  string served_model = 3;
+}
+
+// ChatEvent is one event of a streamed reply.
+message ChatEvent {
+  oneof event {
+    ChatStarted started = 1;
+    TextDelta text = 2;
+    ChatCompleted completed = 3;
+  }
+}
+
+// ListModelsRequest is empty.
+message ListModelsRequest {}
+
+// ModelInfo describes one catalog model.
+//
+// Fields:
+//   tier, context_window, max_output_tokens, inputs: Chat models only.
+//   max_output_tokens: 0 when unknown.
+//   usable: Its provider is configured and offers this kind of model.
+//   kind: "chat", "transcription" or "speech".
+//   voices, formats: Speech models only; the first voice is the default.
+message ModelInfo {
+  string model = 1;
+  string tier = 2;
+  int64 context_window = 3;
+  int64 max_output_tokens = 4;
+  repeated string inputs = 5;
+  bool usable = 6;
+  string kind = 7;
+  repeated string voices = 8;
+  repeated string formats = 9;
+}
+
+// ListModelsResponse lists catalog models in preference order.
+message ListModelsResponse {
+  repeated ModelInfo models = 1;
+}
+
+// TranscribeRequest is one recording to turn into text.
+//
+// Fields:
+//   model: Speech-to-text model; empty means "nexalware/transcribe", the best available.
+//   audio: At most 25 MiB.
+//   media_type: e.g. "audio/ogg"; the bytes must match it.
+//   language: Two-letter ISO 639-1 code; empty lets the model detect it.
+message TranscribeRequest {
+  string model = 1;
+  bytes audio = 2;
+  string media_type = 3;
+  string language = 4;
+  CallLabels labels = 5;
+}
+
+// TranscribeResponse is the text of a recording.
+//
+// Fields:
+//   language: As the provider reported it, e.g. "en" or "English"; empty when not reported.
+//   duration_seconds: Audio length the provider measured; unset when not reported.
+//   fallback: A model other than the first choice answered.
+message TranscribeResponse {
+  string id = 1;
+  string model = 2;
+  string provider = 3;
+  string text = 4;
+  string language = 5;
+  optional double duration_seconds = 6;
+  bool fallback = 7;
+}
+
+// SpeakRequest is one text to turn into audio.
+//
+// Fields:
+//   model: Text-to-speech model; empty means "nexalware/speech", the best available.
+//   text: 1 to 4000 characters.
+//   voice: Empty uses each model's default voice.
+//   format: "wav", "mp3", "flac" or "ogg"; empty means "wav".
+message SpeakRequest {
+  string model = 1;
+  string text = 2;
+  string voice = 3;
+  string format = 4;
+  CallLabels labels = 5;
+}
+
+// SpeakResponse is spoken audio.
+//
+// Fields:
+//   media_type: e.g. "audio/wav".
+//   fallback: A model other than the first choice answered.
+message SpeakResponse {
+  string id = 1;
+  string model = 2;
+  string provider = 3;
+  string voice = 4;
+  bytes audio = 5;
+  string media_type = 6;
+  bool fallback = 7;
+}
+
+// StatusRequest is empty.
+message StatusRequest {}
+
+// StatusResponse describes the running engine.
+//
+// Fields:
+//   providers: Configured provider names.
+//   known_providers: Every provider kind the engine supports.
+//   modules: Each module's health, in start order.
+message StatusResponse {
+  string engine_version = 1;
+  string listen = 2;
+  repeated string providers = 3;
+  repeated string known_providers = 4;
+  int64 started_at_unix = 5;
+  int64 pid = 6;
+  repeated ModuleStatus modules = 7;
+}
+
+// ModuleStatus is one module's health.
+//
+// Fields:
+//   name: e.g. "models".
+//   state: "ready", "degraded" or "failed".
+//   reason: Why it is not ready; empty when ready.
+message ModuleStatus {
+  string name = 1;
+  string state = 2;
+  string reason = 3;
+}

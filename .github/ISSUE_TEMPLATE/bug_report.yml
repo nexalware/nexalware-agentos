@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. nexalware agentos init
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `nexalware agentos engine status`, or the SDK version.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and language
+      placeholder: macOS 15 arm64, Python 3.12
+  - type: textarea
+    id: logs
+    attributes:
+      label: Engine log
+      description: From `nexalware agentos engine logs -n 100`. Remove any keys or private data first.
+      render: text

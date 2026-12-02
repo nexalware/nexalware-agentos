@@ -1,0 +1,29 @@
+# Secrets and local engine state
+.env
+.env.*
+!.env.example
+.nexalware/
+nexalware.toml
+
+# Build output
+bin/
+dist/
+*.whl
+engine/nexalware-engine
+engine/nexalware
+*.exe
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

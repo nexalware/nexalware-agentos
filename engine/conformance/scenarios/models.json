@@ -1,0 +1,18 @@
+[
+  {
+    "name": "models/list-includes-every-kind",
+    "about": "Listing models shows chat, speech-to-text and text-to-speech models and whether each is usable.",
+    "steps": [
+      {
+        "action": "list_models",
+        "params": {},
+        "expect": {"result": {"models": {"$includes": [
+          {"model": "fake/echo", "kind": "chat", "tier": "small", "usable": true},
+          {"model": "fake/down-top", "kind": "chat", "tier": "frontier", "usable": true},
+          {"model": "fake/whisper", "kind": "transcription", "usable": true},
+          {"model": "fake/voice", "kind": "speech", "usable": true}
+        ]}}}
+      }
+    ]
+  }
+]

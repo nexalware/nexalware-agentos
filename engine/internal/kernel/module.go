@@ -1,0 +1,57 @@
+// Package kernel runs the engine: it loads settings, starts modules in order, serves
+// the AgentOS protocol, reloads changed settings and stops modules in reverse order.
+package kernel
+
+import (
+	"context"
+	"log/slog"
+
+	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+)
+
+// Module is a feature compiled into the engine, such as models.
+type Module interface {
+	Name() string
+	Settings() any
+	Start(ctx context.Context, env Env) error
+	Reload(env Env) error
+	Register(r *Registrar)
+	Health() Health
+	Stop(ctx context.Context) error
+}
+
+// StatusFiller is a module that adds its own details to the engine's Status reply.
+type StatusFiller interface {
+	FillStatus(res *agentosv1.StatusResponse)
+}
+
+// Env is what a module receives on Start and Reload.
+//
+// Fields:
+//
+//	Settings: The module's nexalware.toml section, decoded into the pointer its Settings method returned.
+//	Getenv: Reads a variable; the engine's own environment wins over .env.
+//	Log: A logger labelled with the module's name.
+//	Watch: Adds a file whose changes trigger a reload, such as a catalog.
+type Env struct {
+	Settings any
+	Getenv   func(string) string
+	Log      *slog.Logger
+	Watch    func(path string)
+}
+
+// State is a module's condition.
+type State string
+
+// Module states.
+const (
+	Ready    State = "ready"
+	Degraded State = "degraded"
+	Failed   State = "failed"
+)
+
+// Health is a module's state with the reason when it is not ready.
+type Health struct {
+	State  State
+	Reason string
+}

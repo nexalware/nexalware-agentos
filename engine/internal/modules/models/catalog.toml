@@ -1,0 +1,110 @@
+# Nexalware AgentOS model catalog: every model the gateway can pick on its own.
+#
+# The gateway uses this file to:
+#   - answer "nexalware/<tier>" requests with the best available model of that tier,
+#   - choose fallback models of the same quality when a model fails,
+#   - skip models that cannot take a request (images, context length).
+#
+# Order matters: within a tier, models are tried top to bottom, so put the one
+# you prefer first. Entries for providers without a key are ignored.
+#
+# Tiers, best first:
+#   frontier  hardest reasoning, long agentic work
+#   standard  everyday quality at lower cost
+#   small     fast and cheap: classification, extraction, simple replies
+#
+# Adding a model: add an entry below and restart the engine; `nexalware agentos models check`
+#   compares the catalog with what each provider offers.
+# Adding a provider: write its adapter (see README "Adding a provider"), then list
+#                   its models here.
+#
+# Values were taken from each provider's model API on 2026-12-01.
+
+
+# ---------------------------------------------------------------- chat: frontier
+
+[[chat]]
+model = "anthropic/claude-opus-5-5"
+tier = "frontier"
+context_window = 1_000_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+
+[[chat]]
+model = "anthropic/claude-fable-5-2"
+tier = "frontier"
+context_window = 1_000_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+
+# ---------------------------------------------------------------- chat: standard
+# Reads images (tested 2026-12-01). Groq refuses images smaller than 32x32 pixels,
+# so min_image_side sends smaller ones to the next model instead.
+[[chat]]
+model = "groq/qwen/qwen3.8-27b"
+tier = "standard"
+context_window = 131_072
+inputs = ["text", "image"]
+max_output_tokens = 16_384
+min_image_side = 32
+
+[[chat]]
+# gpt-oss applies stop sequences to its hidden reasoning too, so a common stop
+# string can end the reply before any answer (tested 2026-12-01).
+model = "groq/openai/gpt-oss-120b"
+tier = "standard"
+context_window = 131_072
+inputs = ["text"]
+max_output_tokens = 65_536
+stop_sequences = false
+
+[[chat]]
+model = "anthropic/claude-sonnet-5-5"
+tier = "standard"
+context_window = 1_000_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+
+
+# ---------------------------------------------------------------- chat: small
+
+[[chat]]
+model = "ollama/gemma3:4b"
+tier = "small"
+context_window = 4_096
+inputs = ["text", "image"]
+max_output_tokens = 4_096
+
+[[chat]]
+model = "groq/qwen/qwen3.8-27b"
+tier = "small"
+context_window = 131_072
+inputs = ["text", "image"]
+max_output_tokens = 16_384
+min_image_side = 32
+
+[[chat]]
+model = "anthropic/claude-haiku-5-5"
+tier = "small"
+context_window = 1_000_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+
+# OpenAI: add entries once OPENAI_API_KEY is set; `make models-check` lists the
+# model names your key can use.
+
+# ---------------------------------------------------------------- speech to text
+
+[[transcription]]
+model = "groq/whisper-large-v3-turbo"
+
+[[transcription]]
+model = "groq/whisper-large-v3"
+
+# ---------------------------------------------------------------- text to speech
+
+# Groq requires accepting this model's terms once, in the Groq console.
+[[speech]]
+model = "groq/canopylabs/orpheus-v1-english"
+voices = ["troy", "austin", "daniel", "autumn", "diana", "hannah"]
+formats = ["wav"]

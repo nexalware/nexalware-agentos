@@ -1,0 +1,222 @@
+package models
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// AliasProvider is the reserved prefix of tier aliases such as "nexalware/standard".
+const AliasProvider = "nexalware"
+
+//go:embed catalog.toml
+var builtinCatalog []byte
+
+var modelNamePattern = regexp.MustCompile(`^[a-z0-9-]{1,32}/[A-Za-z0-9._:/-]{1,128}$`)
+
+// Tier is a model quality level.
+type Tier string
+
+// Tiers, best first.
+const (
+	TierFrontier Tier = "frontier"
+	TierStandard Tier = "standard"
+	TierSmall    Tier = "small"
+)
+
+// rank orders tiers: higher is better, 0 for an unknown tier.
+func (t Tier) rank() int {
+	switch t {
+	case TierFrontier:
+		return 3
+	case TierStandard:
+		return 2
+	case TierSmall:
+		return 1
+	}
+	return 0
+}
+
+// ChatModel is a chat model the engine may pick on its own.
+type ChatModel struct {
+	Model           string   `toml:"model"`
+	Tier            Tier     `toml:"tier"`
+	ContextWindow   int64    `toml:"context_window"`
+	Inputs          []string `toml:"inputs"`
+	MinImageSide    int      `toml:"min_image_side"`
+	MaxOutputTokens int64    `toml:"max_output_tokens"`
+	StopSequences   *bool    `toml:"stop_sequences"`
+}
+
+// AcceptsImages reports whether the model reads images.
+func (m ChatModel) AcceptsImages() bool {
+	return slices.Contains(m.Inputs, "image")
+}
+
+// stopSequencesWork reports whether stop sequences behave as callers expect.
+func (m ChatModel) stopSequencesWork() bool {
+	return m.StopSequences == nil || *m.StopSequences
+}
+
+// provider returns the model's provider prefix.
+func (m ChatModel) provider() string {
+	prefix, _, _ := strings.Cut(m.Model, "/")
+	return prefix
+}
+
+// abilities returns what every listing of one model must agree on.
+func (m ChatModel) abilities() string {
+	return fmt.Sprint(m.ContextWindow, m.Inputs, m.MinImageSide, m.MaxOutputTokens, m.stopSequencesWork())
+}
+
+// AudioModel is a speech-to-text or text-to-speech model; only speech models have voices and formats.
+type AudioModel struct {
+	Model   string   `toml:"model"`
+	Voices  []string `toml:"voices"`
+	Formats []string `toml:"formats"`
+}
+
+// provider returns the model's provider prefix.
+func (m AudioModel) provider() string {
+	prefix, _, _ := strings.Cut(m.Model, "/")
+	return prefix
+}
+
+// catalogFile is the shape of a catalog file.
+type catalogFile struct {
+	Chat          []ChatModel  `toml:"chat"`
+	Transcription []AudioModel `toml:"transcription"`
+	Speech        []AudioModel `toml:"speech"`
+}
+
+// Catalog lists models in preference order: chat within each tier, then audio models.
+type Catalog struct {
+	Chat          []ChatModel
+	Transcription []AudioModel
+	Speech        []AudioModel
+}
+
+// BuiltinCatalog returns the catalog shipped with the engine.
+func BuiltinCatalog() (*Catalog, error) {
+	return LoadCatalog(builtinCatalog)
+}
+
+// LoadCatalog parses and validates a catalog file.
+func LoadCatalog(data []byte) (*Catalog, error) {
+	var file catalogFile
+	decoder := toml.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&file); err != nil {
+		return nil, fmt.Errorf("model catalog is invalid: %w", err)
+	}
+	home := map[string]ChatModel{}
+	listed := map[string]bool{}
+	for i := range file.Chat {
+		m := &file.Chat[i]
+		if len(m.Inputs) == 0 {
+			m.Inputs = []string{"text"}
+		}
+		if m.MinImageSide == 0 {
+			m.MinImageSide = 1
+		}
+		if err := validateChatModel(*m); err != nil {
+			return nil, err
+		}
+		key := m.Model + "@" + string(m.Tier)
+		if listed[key] {
+			return nil, fmt.Errorf("model catalog lists %s twice in tier %s", m.Model, m.Tier)
+		}
+		listed[key] = true
+		if first, ok := home[m.Model]; ok && first.abilities() != m.abilities() {
+			return nil, fmt.Errorf("model catalog gives %s different abilities in different tiers", m.Model)
+		}
+		if _, ok := home[m.Model]; !ok {
+			home[m.Model] = *m
+		}
+	}
+	if err := validateAudioModels(file.Transcription, false); err != nil {
+		return nil, err
+	}
+	if err := validateAudioModels(file.Speech, true); err != nil {
+		return nil, err
+	}
+	return &Catalog{Chat: file.Chat, Transcription: file.Transcription, Speech: file.Speech}, nil
+}
+
+// validateAudioModels checks transcription or speech entries.
+func validateAudioModels(entries []AudioModel, speech bool) error {
+	listed := map[string]bool{}
+	for _, m := range entries {
+		switch {
+		case !modelNamePattern.MatchString(m.Model):
+			return fmt.Errorf("model catalog entry %q is not a <provider>/<model> name", m.Model)
+		case m.provider() == AliasProvider:
+			return fmt.Errorf("model catalog entry %q uses the reserved prefix %q", m.Model, AliasProvider)
+		case listed[m.Model]:
+			return fmt.Errorf("model catalog lists %s twice", m.Model)
+		case !speech && (len(m.Voices) > 0 || len(m.Formats) > 0):
+			return fmt.Errorf("transcription model %q must not list voices or formats", m.Model)
+		case speech && (len(m.Voices) == 0 || len(m.Formats) == 0):
+			return fmt.Errorf("speech model %q needs at least one voice and one format", m.Model)
+		}
+		listed[m.Model] = true
+		for _, voice := range m.Voices {
+			if !voicePattern.MatchString(voice) {
+				return fmt.Errorf("speech model %q has invalid voice %q", m.Model, voice)
+			}
+		}
+		for _, format := range m.Formats {
+			if !slices.Contains(SpeechFormats, format) {
+				return fmt.Errorf("speech model %q has unknown format %q", m.Model, format)
+			}
+		}
+	}
+	return nil
+}
+
+// speechModel finds a speech model by name.
+func (c *Catalog) speechModel(name string) (AudioModel, bool) {
+	for _, m := range c.Speech {
+		if m.Model == name {
+			return m, true
+		}
+	}
+	return AudioModel{}, false
+}
+
+// validateChatModel checks one entry's fields.
+func validateChatModel(m ChatModel) error {
+	switch {
+	case !modelNamePattern.MatchString(m.Model):
+		return fmt.Errorf("model catalog entry %q is not a <provider>/<model> name", m.Model)
+	case m.provider() == AliasProvider:
+		return fmt.Errorf("model catalog entry %q uses the reserved prefix %q", m.Model, AliasProvider)
+	case m.Tier.rank() == 0:
+		return fmt.Errorf("model catalog entry %q has unknown tier %q", m.Model, m.Tier)
+	case m.ContextWindow < 1:
+		return fmt.Errorf("model catalog entry %q needs a positive context_window", m.Model)
+	case m.MinImageSide < 1 || m.MaxOutputTokens < 0:
+		return fmt.Errorf("model catalog entry %q has a negative limit", m.Model)
+	}
+	for _, input := range m.Inputs {
+		if input != "text" && input != "image" {
+			return fmt.Errorf("model catalog entry %q has unknown input %q", m.Model, input)
+		}
+	}
+	return nil
+}
+
+// Lookup finds a model by name, returning its home-tier listing.
+func (c *Catalog) Lookup(name string) (ChatModel, bool) {
+	for _, m := range c.Chat {
+		if m.Model == name {
+			return m, true
+		}
+	}
+	return ChatModel{}, false
+}

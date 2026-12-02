@@ -1,0 +1,52 @@
+[
+  {
+    "name": "voice/transcribe",
+    "about": "Audio bytes reach the provider unchanged and its text comes back.",
+    "steps": [
+      {
+        "action": "transcribe",
+        "params": {"audio_base64": "T2dnUy1mYWtlLXZvaWNlLW5vdGU=", "media_type": "audio/ogg", "language": "en"},
+        "expect": {"result": {"text": "hello from the fake", "language": "en", "duration_seconds": 1.5,
+          "model": "fake/whisper", "provider": "fake", "fallback": false}}
+      }
+    ],
+    "expect_usage": [{"model": "fake/whisper", "operation": "transcription", "audio_seconds": 1.5}]
+  },
+  {
+    "name": "voice/transcribe-refuses-audio-that-is-not-its-type",
+    "about": "Bytes that do not match the declared audio type are invalid_request.",
+    "steps": [
+      {
+        "action": "transcribe",
+        "params": {"audio_base64": "bm90IGF1ZGlvIGF0IGFsbA==", "media_type": "audio/wav"},
+        "expect": {"error": {"code": "invalid_request"}}
+      }
+    ],
+    "expect_upstream": []
+  },
+  {
+    "name": "voice/speak",
+    "about": "Text comes back as audio, byte for byte, in the chosen voice.",
+    "steps": [
+      {
+        "action": "speak",
+        "params": {"text": "Your AC is off.", "voice": "bass"},
+        "expect": {"result": {"audio_base64": "UklGRiQAAABXQVZFZm10IGZha2U=", "media_type": "audio/wav",
+          "voice": "bass", "model": "fake/voice", "provider": "fake"}}
+      }
+    ],
+    "expect_upstream": [{"provider": "fake", "model": "voice", "body": {"input": "Your AC is off.", "voice": "bass", "response_format": "wav"}}],
+    "expect_usage": [{"model": "fake/voice", "operation": "speech", "voice": "bass", "input_characters": 15}]
+  },
+  {
+    "name": "voice/speak-default-voice",
+    "about": "Without a voice, the model's first voice is used.",
+    "steps": [
+      {
+        "action": "speak",
+        "params": {"text": "hi"},
+        "expect": {"result": {"voice": "alto"}}
+      }
+    ]
+  }
+]

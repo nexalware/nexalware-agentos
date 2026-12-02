@@ -1,0 +1,50 @@
+[
+  {
+    "name": "engine/unreachable",
+    "about": "When nothing answers at the engine address, the SDK reports engine_unavailable and does not hang.",
+    "engine": {"mode": "unreachable"},
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "engine_unavailable"}}
+      }
+    ]
+  },
+  {
+    "name": "engine/protocol-mismatch",
+    "about": "An engine that does not speak the SDK's protocol version is reported as protocol_mismatch.",
+    "engine": {"mode": "old_engine"},
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "protocol_mismatch", "message": {"$contains": "upgrade"}}}
+      }
+    ]
+  },
+  {
+    "name": "engine/token-sent-when-set",
+    "about": "An engine that requires a token accepts the SDK when NEXALWARE_ENGINE_TOKEN is set.",
+    "engine": {"token": "s3cret", "runner_token": "s3cret"},
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"result": {"text": "hi"}}
+      }
+    ]
+  },
+  {
+    "name": "engine/token-missing",
+    "about": "Without the token, the engine refuses the SDK with unauthorized.",
+    "engine": {"token": "s3cret"},
+    "steps": [
+      {
+        "action": "chat",
+        "params": {"model": "fake/echo", "messages": [{"role": "user", "text": "hi"}]},
+        "expect": {"error": {"code": "unauthorized"}}
+      }
+    ]
+  }
+]

@@ -1,0 +1,268 @@
+package models
+
+import (
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+)
+
+const (
+	charsPerToken        = 3
+	imageTokens          = 1_600
+	outputAllowanceToken = 1_024
+)
+
+// Needs is what a model must handle to take a request.
+type Needs struct {
+	Images            bool
+	Tokens            int64
+	SmallestImageSide int
+	MaxTokens         int
+	UsesStop          bool
+}
+
+// NeedsOf estimates a request's needs.
+func NeedsOf(messages []Message, maxTokens *int, stop []string) Needs {
+	needs := Needs{UsesStop: len(stop) > 0}
+	var chars, images int64
+	for _, m := range messages {
+		for _, p := range m.Parts {
+			if p.Image == nil {
+				chars += int64(len(p.Text))
+				continue
+			}
+			images++
+			if side := min(p.Image.Width, p.Image.Height); side > 0 &&
+				(needs.SmallestImageSide == 0 || side < needs.SmallestImageSide) {
+				needs.SmallestImageSide = side
+			}
+		}
+	}
+	output := int64(outputAllowanceToken)
+	if maxTokens != nil {
+		needs.MaxTokens = *maxTokens
+		output = int64(*maxTokens)
+	}
+	needs.Images = images > 0
+	needs.Tokens = chars/charsPerToken + images*imageTokens + output
+	return needs
+}
+
+// unmetBy says why a model cannot take the request, or "" when it can.
+func (n Needs) unmetBy(m ChatModel) string {
+	switch {
+	case n.Images && !m.AcceptsImages():
+		return "no_image_input"
+	case n.Images && n.SmallestImageSide > 0 && n.SmallestImageSide < m.MinImageSide:
+		return "image_too_small"
+	case n.UsesStop && !m.stopSequencesWork():
+		return "no_stop_sequences"
+	case n.MaxTokens > 0 && m.MaxOutputTokens > 0 && int64(n.MaxTokens) > m.MaxOutputTokens:
+		return "output_too_long"
+	case n.Tokens > m.ContextWindow:
+		return "context_too_small"
+	}
+	return ""
+}
+
+// Route is one candidate in a fallback chain.
+type Route struct {
+	Model      string
+	Provider   Provider
+	Native     string
+	Downgraded bool
+}
+
+// Router builds the ordered list of models to try.
+type Router struct {
+	providers        map[string]Provider
+	catalog          *Catalog
+	defaultFallbacks []string
+	log              *slog.Logger
+}
+
+// NewRouter creates a router over the configured providers.
+func NewRouter(providers []Provider, catalog *Catalog, defaultFallbacks []string, log *slog.Logger) *Router {
+	byName := make(map[string]Provider, len(providers))
+	for _, p := range providers {
+		byName[p.Name()] = p
+	}
+	return &Router{providers: byName, catalog: catalog, defaultFallbacks: defaultFallbacks, log: log}
+}
+
+// Catalog returns the router's catalog.
+func (r *Router) Catalog() *Catalog {
+	return r.catalog
+}
+
+// ProviderNames lists the configured providers, sorted.
+func (r *Router) ProviderNames() []string {
+	names := make([]string, 0, len(r.providers))
+	for name := range r.providers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Usable reports whether a catalog model's provider is configured.
+func (r *Router) Usable(m ChatModel) bool {
+	_, ok := r.providers[m.provider()]
+	return ok
+}
+
+// candidate is a model name with whether it is a lower tier than requested.
+type candidate struct {
+	model      string
+	downgraded bool
+}
+
+// Plan lists the routes to try, best first; nil fallbacks uses the defaults, empty turns fallback off.
+func (r *Router) Plan(model string, needs Needs, fallbacks []string, allowDowngrade bool) ([]Route, error) {
+	prefix, rest, _ := strings.Cut(model, "/")
+	var chosen []candidate
+	var requested ChatModel
+	var known bool
+	rank := 0
+	if prefix == AliasProvider {
+		tier := Tier(rest)
+		if tier.rank() == 0 {
+			return nil, modelNotFound("unknown alias %q; use nexalware/frontier, nexalware/standard or nexalware/small", model)
+		}
+		rank = tier.rank()
+		chosen = append(r.fromCatalog(rank, needs, allowDowngrade), r.explicit(fallbacks, rank, needs)...)
+	} else {
+		requested, known = r.catalog.Lookup(model)
+		if known {
+			if err := requestedCanTake(model, requested, needs); err != nil {
+				return nil, err
+			}
+			rank = requested.Tier.rank()
+		}
+		chosen = []candidate{{model: model}}
+		switch {
+		case fallbacks != nil:
+			chosen = append(chosen, r.explicit(fallbacks, rank, needs)...)
+		case len(r.defaultFallbacks) > 0:
+			chosen = append(chosen, r.explicit(r.defaultFallbacks, rank, needs)...)
+		case known:
+			chosen = append(chosen, r.fromCatalog(rank, needs, allowDowngrade)...)
+		}
+	}
+
+	seen := map[string]bool{}
+	routes := make([]Route, 0, len(chosen))
+	for _, c := range chosen {
+		if seen[c.model] {
+			continue
+		}
+		seen[c.model] = true
+		route, err := r.route(c)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, route)
+	}
+	if len(routes) == 0 {
+		return nil, modelNotFound("no configured model for %q can take this request", model)
+	}
+	if len(routes) == 1 {
+		r.log.Warn("no fallback available for this request", "model", model,
+			"reason", r.whyAlone(model, known, requested, needs, fallbacks))
+	}
+	return routes, nil
+}
+
+// requestedCanTake explains why a model the caller named cannot take the request.
+func requestedCanTake(model string, m ChatModel, needs Needs) error {
+	switch needs.unmetBy(m) {
+	case "no_image_input":
+		return invalidRequest("model %q does not accept images", model)
+	case "image_too_small":
+		return invalidRequest("model %q needs images at least %d pixels wide and high", model, m.MinImageSide)
+	case "no_stop_sequences":
+		return invalidRequest("model %q cannot use stop sequences reliably; remove stop or choose another model", model)
+	case "output_too_long":
+		return invalidRequest("model %q can generate at most %d tokens", model, m.MaxOutputTokens)
+	}
+	return nil
+}
+
+// fromCatalog lists usable catalog models of a tier, then lower tiers when allowed.
+func (r *Router) fromCatalog(rank int, needs Needs, allowDowngrade bool) []candidate {
+	lowest := rank
+	if allowDowngrade {
+		lowest = 1
+	}
+	var chosen []candidate
+	for tierRank := rank; tierRank >= lowest; tierRank-- {
+		for _, m := range r.catalog.Chat {
+			if m.Tier.rank() == tierRank && r.Usable(m) && needs.unmetBy(m) == "" {
+				chosen = append(chosen, candidate{model: m.Model, downgraded: tierRank < rank})
+			}
+		}
+	}
+	return chosen
+}
+
+// explicit filters a caller's or operator's list.
+func (r *Router) explicit(names []string, rank int, needs Needs) []candidate {
+	var chosen []candidate
+	for _, name := range names {
+		m, ok := r.catalog.Lookup(name)
+		if !ok {
+			chosen = append(chosen, candidate{model: name})
+			continue
+		}
+		if reason := needs.unmetBy(m); reason != "" {
+			r.log.Info("fallback model cannot take request", "model", name, "reason", reason)
+			continue
+		}
+		chosen = append(chosen, candidate{model: name, downgraded: rank > 0 && m.Tier.rank() < rank})
+	}
+	return chosen
+}
+
+// route resolves a model name to its provider.
+func (r *Router) route(c candidate) (Route, error) {
+	prefix, native, ok := strings.Cut(c.model, "/")
+	if !ok || prefix == "" || native == "" {
+		return Route{}, invalidRequest("model must have the form <provider>/<model>")
+	}
+	provider, configured := r.providers[prefix]
+	if !configured {
+		return Route{}, modelNotFound("provider %q is not configured", prefix)
+	}
+	return Route{Model: c.model, Provider: provider, Native: native, Downgraded: c.downgraded}, nil
+}
+
+// whyAlone explains, for operators reading logs, why a request has no fallback.
+func (r *Router) whyAlone(model string, known bool, requested ChatModel, needs Needs, fallbacks []string) string {
+	prefix, rest, _ := strings.Cut(model, "/")
+	if fallbacks != nil && len(fallbacks) == 0 {
+		return "the request turned fallback off with an empty fallback list"
+	}
+	if !known && prefix != AliasProvider {
+		return "the model is not in the catalog; add it there or send fallback models"
+	}
+	tier := Tier(rest)
+	if known {
+		tier = requested.Tier
+	}
+	var blocked []string
+	for _, m := range r.catalog.Chat {
+		if m.Tier != tier || m.Model == model {
+			continue
+		}
+		if !r.Usable(m) {
+			blocked = append(blocked, m.Model+": provider not configured")
+		} else if reason := needs.unmetBy(m); reason != "" {
+			blocked = append(blocked, m.Model+": "+reason)
+		}
+	}
+	if len(blocked) == 0 {
+		return fmt.Sprintf("no other %s model is in the catalog", tier)
+	}
+	return fmt.Sprintf("no other %s model can take it (%s)", tier, strings.Join(blocked, "; "))
+}
