@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/agentos/engine/internal/driverhost"
 	"github.com/nexalware/agentos/engine/internal/transport"
 )
 
@@ -44,6 +45,7 @@ type Kernel struct {
 	watched []string
 	stamps  map[string]stamp
 	started time.Time
+	drivers map[string]*driverhost.Driver
 }
 
 // New creates a kernel; nothing starts until Run.
@@ -69,10 +71,17 @@ func (k *Kernel) run(ctx context.Context, listener net.Listener) error {
 	if err != nil {
 		return err
 	}
+	if err := k.checkDriverKinds(snap); err != nil {
+		return err
+	}
 	k.snap, k.listen, k.started = snap, snap.Listen, time.Now()
 	if listener != nil {
 		k.listen = listener.Addr().Network() + ":" + listener.Addr().String()
 	}
+	k.mu.Lock()
+	k.syncDrivers(snap.Drivers)
+	k.mu.Unlock()
+	defer k.stopDrivers()
 	var running []Module
 	for _, m := range k.opts.Modules {
 		if err := m.Start(ctx, k.env(m, snap)); err != nil {
@@ -158,11 +167,17 @@ func (k *Kernel) Check() {
 		k.opts.Log.Warn("configuration not reloaded; keeping the last working one", "error", err.Error())
 		return
 	}
+	if err := k.checkDriverKinds(snap); err != nil {
+		k.stamps = k.snapshotStamps()
+		k.opts.Log.Warn("configuration not reloaded; keeping the last working one", "error", err.Error())
+		return
+	}
 	if snap.Listen != k.snap.Listen || snap.Token != k.snap.Token {
 		k.opts.Log.Warn("engine.listen or the engine token changed; apply it with: nexalware agentos engine restart")
 		snap.Listen, snap.Token = k.snap.Listen, k.snap.Token
 	}
 	k.watched = nil
+	k.syncDrivers(snap.Drivers)
 	for _, m := range k.opts.Modules {
 		if err := m.Reload(k.env(m, snap)); err != nil {
 			k.opts.Log.Warn("module kept its last working settings", "module", m.Name(), "error", err.Error())
@@ -175,7 +190,7 @@ func (k *Kernel) Check() {
 
 // env builds what a module receives on Start and Reload.
 func (k *Kernel) env(m Module, snap Snapshot) Env {
-	return Env{
+	env := Env{
 		Settings: snap.Section(m.Name()),
 		Getenv:   snap.Getenv,
 		Log:      k.opts.Log.With("module", m.Name()),
@@ -185,6 +200,75 @@ func (k *Kernel) env(m Module, snap Snapshot) Env {
 			}
 		},
 	}
+	if user, ok := m.(DriverUser); ok {
+		for _, spec := range snap.Drivers {
+			if slices.Contains(user.DriverKinds(), spec.Kind) {
+				env.Drivers = append(env.Drivers, k.drivers[spec.Name])
+			}
+		}
+	}
+	return env
+}
+
+// checkDriverKinds refuses a driver whose kind no module serves.
+func (k *Kernel) checkDriverKinds(snap Snapshot) error {
+	for _, spec := range snap.Drivers {
+		served := slices.ContainsFunc(k.opts.Modules, func(m Module) bool {
+			user, ok := m.(DriverUser)
+			return ok && slices.Contains(user.DriverKinds(), spec.Kind)
+		})
+		if !served {
+			return fmt.Errorf("drivers.%s: no module of this engine serves %q drivers", spec.Name, spec.Kind)
+		}
+	}
+	return nil
+}
+
+// syncDrivers starts drivers that are new, changed or failed, and stops those no longer
+// listed. Replaced drivers stop in the background so a reload never waits for them.
+// The caller holds k.mu.
+func (k *Kernel) syncDrivers(specs []driverhost.Spec) {
+	next := make(map[string]*driverhost.Driver, len(specs))
+	for _, spec := range specs {
+		old := k.drivers[spec.Name]
+		if old != nil && old.Fingerprint() == spec.Fingerprint() && old.Status().State != driverhost.Failed {
+			next[spec.Name] = old
+			delete(k.drivers, spec.Name)
+			continue
+		}
+		d := driverhost.New(spec, k.opts.Log)
+		d.Start()
+		next[spec.Name] = d
+	}
+	for _, old := range k.drivers {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+			defer cancel()
+			if err := old.Stop(ctx); err != nil {
+				k.opts.Log.Warn("driver did not stop cleanly", "driver", old.Name(), "error", err.Error())
+			}
+		}()
+	}
+	k.drivers = next
+}
+
+// stopDrivers stops every driver, each within a time limit, after the modules have stopped.
+func (k *Kernel) stopDrivers() {
+	k.mu.Lock()
+	drivers := k.drivers
+	k.drivers = nil
+	k.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, d := range drivers {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+			defer cancel()
+			if err := d.Stop(ctx); err != nil {
+				k.opts.Log.Warn("driver did not stop cleanly", "driver", d.Name(), "error", err.Error())
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // stop stops modules in reverse start order, each within a time limit.
@@ -264,6 +348,19 @@ func (c *core) Status(context.Context, *agentosv1.StatusRequest) (*agentosv1.Sta
 		if filler, ok := m.(StatusFiller); ok {
 			filler.FillStatus(res)
 		}
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, spec := range k.snap.Drivers {
+		d := k.drivers[spec.Name]
+		if d == nil {
+			continue
+		}
+		st := d.Status()
+		res.Drivers = append(res.Drivers, &agentosv1.DriverStatus{
+			Name: d.Name(), Kind: d.Kind(), State: string(st.State), Reason: st.Reason,
+			Version: st.Version, Restarts: st.Restarts,
+		})
 	}
 	return res, nil
 }

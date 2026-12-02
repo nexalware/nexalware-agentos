@@ -11,3 +11,5 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `nexalware` command-line tool: `init`, `engine`, `chat`, `models`, `transcribe`, `speak`, `ollama` and `conformance`.
 - Python SDK `nexalware-agentos` 0.1.0a1.
 - SDK conformance suite that runs offline against fake providers.
+- Model drivers: separate programs declared in `[drivers.<name>]` that add models to routing. The engine starts each in a clean environment with only its listed secrets, checks its health, restarts it after a crash, and skips its models while it is down. The driver protocol is `nexalware.agentos.driver.v1`.
+- `Status` reports each driver's state, version and restarts; `nexalware agentos engine status` shows them.

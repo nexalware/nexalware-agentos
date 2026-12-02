@@ -81,6 +81,25 @@ api_key_env = "ACME_VLLM_KEY"
 
 Keys are read only from the environment, or from the file named by `<NAME>_FILE`, never from `nexalware.toml`. A key is never sent over plain HTTP except to this machine.
 
+## Drivers
+
+A driver is a separate program, in any language, that adds models the engine has no built-in provider for, such as a company's own model server. The engine starts it, talks to it over gRPC on a private Unix socket, and restarts it if it crashes. Drivers are declared in `nexalware.toml`:
+
+```toml
+[drivers.acme-llm]
+kind = "model"                           # the only kind for now
+command = ["./drivers/acme-llm"]         # relative to nexalware.toml; you install it, the engine never downloads drivers
+secrets = ["ACME_API_KEY"]               # the only variables from the environment or .env it receives
+```
+
+- **Models:** the driver lists its models when it starts. They are called `<driver>/<model>`, e.g. `acme-llm/large`, and join routing like any provider: tier aliases, fallback, circuit breakers, rate-limit pauses and usage records all work. A model the catalog file already lists keeps the catalog's entry.
+- **Clean environment:** the driver receives only its listed `secrets` and `NEXALWARE_DRIVER_SOCKET`, the socket it must listen on. It never receives the engine token or other keys. The socket's directory is readable only by you.
+- **Supervision:** the engine checks the driver every 5 seconds. If it exits or misses 3 checks, its models are skipped and it is restarted after 1, 2, 4… up to 60 seconds. Each change is logged once. A driver that speaks another protocol version or reports another kind is stopped, not restarted; save `nexalware.toml` to try again.
+- **Trust:** a driver runs with your permissions, like any program you install. The engine limits its secrets but not its network or file access. Install only drivers you trust.
+- **Status:** `nexalware agentos engine status` shows each driver's state, version and restarts.
+
+The protocol is in [`proto/nexalware/agentos/driver/v1/driver.proto`](../proto/nexalware/agentos/driver/v1/driver.proto). A driver should exit when its standard input closes, so it never outlives the engine.
+
 ## Behaviour
 
 How the models module behaves:
@@ -113,13 +132,10 @@ The engine is a small kernel running modules ([ADR 0005](../docs/adr/0005-kernel
 |---|---|
 | `cmd/nexalware-engine` | The engine program: flags, then the kernel with its modules |
 | `cmd/nexalware` | Command-line client: `init`, `engine`, `chat`, `transcribe`, `speak`, `models`, `ollama`, `conformance` |
-| `internal/kernel` | Starts modules in order and stops them in reverse; settings and hot reload; assembles the protocol from module methods; `Hello` and `Status` |
-| `internal/modules/models` | The models module: providers, catalog, images and audio, health, router, runner, Ollama supervisor, its `[models]` settings and protocol methods |
+| `internal/kernel` | Starts drivers, then modules in order, and stops them in reverse; settings, the `[drivers]` manifest and hot reload; assembles the protocol from module methods; `Hello` and `Status` |
+| `internal/modules/models` | The models module: providers, model drivers, catalog, images and audio, health, router, runner, Ollama supervisor, its `[models]` settings and protocol methods |
+| `internal/driverhost` | Starts drivers in a clean environment, handshakes, health checks and restarts; a test driver in `testdriver/` |
 | `conformance` | The SDK conformance scenarios and the runner protocol ([README](conformance/README.md)) |
 | `internal/conformance` | The harness: fake providers, an engine per scenario, the runner connection, matching; a Go reference runner in its tests |
 | `internal/transport` | Listening socket, engine token, the Nexalware error format |
 | `gen/` | Generated protocol code (committed) |
-
-## Before the first public release
-
-The module path `github.com/nexalware/agentos/engine` needs the public repository `github.com/nexalware/agentos` to exist (not yet created).

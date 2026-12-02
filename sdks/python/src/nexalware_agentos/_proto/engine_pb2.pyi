@@ -286,7 +286,7 @@ class StatusRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class StatusResponse(_message.Message):
-    __slots__ = ("engine_version", "listen", "providers", "known_providers", "started_at_unix", "pid", "modules")
+    __slots__ = ("engine_version", "listen", "providers", "known_providers", "started_at_unix", "pid", "modules", "drivers")
     ENGINE_VERSION_FIELD_NUMBER: _ClassVar[int]
     LISTEN_FIELD_NUMBER: _ClassVar[int]
     PROVIDERS_FIELD_NUMBER: _ClassVar[int]
@@ -294,6 +294,7 @@ class StatusResponse(_message.Message):
     STARTED_AT_UNIX_FIELD_NUMBER: _ClassVar[int]
     PID_FIELD_NUMBER: _ClassVar[int]
     MODULES_FIELD_NUMBER: _ClassVar[int]
+    DRIVERS_FIELD_NUMBER: _ClassVar[int]
     engine_version: str
     listen: str
     providers: _containers.RepeatedScalarFieldContainer[str]
@@ -301,7 +302,8 @@ class StatusResponse(_message.Message):
     started_at_unix: int
     pid: int
     modules: _containers.RepeatedCompositeFieldContainer[ModuleStatus]
-    def __init__(self, engine_version: _Optional[str] = ..., listen: _Optional[str] = ..., providers: _Optional[_Iterable[str]] = ..., known_providers: _Optional[_Iterable[str]] = ..., started_at_unix: _Optional[int] = ..., pid: _Optional[int] = ..., modules: _Optional[_Iterable[_Union[ModuleStatus, _Mapping]]] = ...) -> None: ...
+    drivers: _containers.RepeatedCompositeFieldContainer[DriverStatus]
+    def __init__(self, engine_version: _Optional[str] = ..., listen: _Optional[str] = ..., providers: _Optional[_Iterable[str]] = ..., known_providers: _Optional[_Iterable[str]] = ..., started_at_unix: _Optional[int] = ..., pid: _Optional[int] = ..., modules: _Optional[_Iterable[_Union[ModuleStatus, _Mapping]]] = ..., drivers: _Optional[_Iterable[_Union[DriverStatus, _Mapping]]] = ...) -> None: ...
 
 class ModuleStatus(_message.Message):
     __slots__ = ("name", "state", "reason")
@@ -312,3 +314,19 @@ class ModuleStatus(_message.Message):
     state: str
     reason: str
     def __init__(self, name: _Optional[str] = ..., state: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class DriverStatus(_message.Message):
+    __slots__ = ("name", "kind", "state", "reason", "version", "restarts")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    RESTARTS_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    kind: str
+    state: str
+    reason: str
+    version: str
+    restarts: int
+    def __init__(self, name: _Optional[str] = ..., kind: _Optional[str] = ..., state: _Optional[str] = ..., reason: _Optional[str] = ..., version: _Optional[str] = ..., restarts: _Optional[int] = ...) -> None: ...

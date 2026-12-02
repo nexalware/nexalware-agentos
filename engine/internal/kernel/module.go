@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/agentos/engine/internal/driverhost"
 )
 
 // Module is a feature compiled into the engine, such as models.
@@ -25,6 +26,11 @@ type StatusFiller interface {
 	FillStatus(res *agentosv1.StatusResponse)
 }
 
+// DriverUser is a module that serves drivers of some kinds, as models serves "model" drivers.
+type DriverUser interface {
+	DriverKinds() []string
+}
+
 // Env is what a module receives on Start and Reload.
 //
 // Fields:
@@ -33,11 +39,13 @@ type StatusFiller interface {
 //	Getenv: Reads a variable; the engine's own environment wins over .env.
 //	Log: A logger labelled with the module's name.
 //	Watch: Adds a file whose changes trigger a reload, such as a catalog.
+//	Drivers: The drivers of the kinds the module serves, sorted by name; each may be down.
 type Env struct {
 	Settings any
 	Getenv   func(string) string
 	Log      *slog.Logger
 	Watch    func(path string)
+	Drivers  []*driverhost.Driver
 }
 
 // State is a module's condition.

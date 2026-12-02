@@ -7,12 +7,16 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/nexalware/agentos/engine/internal/dotenv"
+	"github.com/nexalware/agentos/engine/internal/driverhost"
 )
 
 // DefaultListen is where the engine listens unless told otherwise.
@@ -39,13 +43,27 @@ type EngineSettings struct {
 	TokenEnv string `toml:"token_env"`
 }
 
-// Snapshot is one reading of the settings files: the kernel's own settings and each module's section.
+// DriverSettings is one [drivers.<name>] table: a program the engine starts and supervises.
+type DriverSettings struct {
+	Kind    string   `toml:"kind"`
+	Command []string `toml:"command"`
+	Secrets []string `toml:"secrets"`
+}
+
+// Snapshot is one reading of the settings files: the kernel's own settings, the drivers and
+// each module's section.
 type Snapshot struct {
 	Listen   string
 	Token    string
 	Getenv   func(string) string
+	Drivers  []driverhost.Spec
 	sections map[string]any
 }
+
+var (
+	driverNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	secretNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+)
 
 // Section returns a module's decoded settings.
 func (s Snapshot) Section(module string) any {
@@ -76,13 +94,17 @@ func ReadSettings(files Files, modules []Module) (Snapshot, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Snapshot{}, fmt.Errorf("cannot read %s: %w", files.Config, err)
 	}
-	engine, sections, err := decode(files.Config, data, modules)
+	engine, drivers, sections, err := decode(files.Config, data, modules)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	tokenEnv := or(engine.TokenEnv, "NEXALWARE_ENGINE_TOKEN")
 
 	snap := Snapshot{Listen: or(files.Listen, or(engine.Listen, DefaultListen)), Getenv: getenv, sections: sections}
-	if snap.Token, err = Secret(getenv, or(engine.TokenEnv, "NEXALWARE_ENGINE_TOKEN")); err != nil {
+	if snap.Token, err = Secret(getenv, tokenEnv); err != nil {
+		return Snapshot{}, err
+	}
+	if snap.Drivers, err = resolveDrivers(files.Config, drivers, getenv, tokenEnv); err != nil {
 		return Snapshot{}, err
 	}
 	if err := checkListen(snap.Listen, snap.Token); err != nil {
@@ -92,9 +114,12 @@ func ReadSettings(files Files, modules []Module) (Snapshot, error) {
 }
 
 // decode parses nexalware.toml in one strict pass into a document type built from the
-// kernel's section and every module's, so errors point at the right line.
-func decode(path string, data []byte, modules []Module) (EngineSettings, map[string]any, error) {
-	fields := []reflect.StructField{{Name: "Engine", Type: reflect.TypeFor[EngineSettings](), Tag: `toml:"engine"`}}
+// kernel's sections and every module's, so errors point at the right line.
+func decode(path string, data []byte, modules []Module) (EngineSettings, map[string]DriverSettings, map[string]any, error) {
+	fields := []reflect.StructField{
+		{Name: "Engine", Type: reflect.TypeFor[EngineSettings](), Tag: `toml:"engine"`},
+		{Name: "Drivers", Type: reflect.TypeFor[map[string]DriverSettings](), Tag: `toml:"drivers"`},
+	}
 	targets := map[string]any{}
 	var owners []string
 	for _, m := range modules {
@@ -103,7 +128,7 @@ func decode(path string, data []byte, modules []Module) (EngineSettings, map[str
 			continue
 		}
 		if m.Name() == "engine" || m.Name() == "drivers" {
-			return EngineSettings{}, nil, fmt.Errorf("module name %q is reserved", m.Name())
+			return EngineSettings{}, nil, nil, fmt.Errorf("module name %q is reserved", m.Name())
 		}
 		fields = append(fields, reflect.StructField{
 			Name: fmt.Sprintf("Module%d", len(owners)),
@@ -119,15 +144,69 @@ func decode(path string, data []byte, modules []Module) (EngineSettings, map[str
 	if err := decoder.Decode(doc.Interface()); err != nil {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
-			return EngineSettings{}, nil, fmt.Errorf("%s has settings this engine does not know; check the spelling:\n%s",
+			return EngineSettings{}, nil, nil, fmt.Errorf("%s has settings this engine does not know; check the spelling:\n%s",
 				path, strict.String())
 		}
-		return EngineSettings{}, nil, fmt.Errorf("%s is invalid: %w", path, err)
+		return EngineSettings{}, nil, nil, fmt.Errorf("%s is invalid: %w", path, err)
 	}
 	for i, name := range owners {
-		reflect.ValueOf(targets[name]).Elem().Set(doc.Elem().Field(i + 1))
+		reflect.ValueOf(targets[name]).Elem().Set(doc.Elem().Field(i + 2))
 	}
-	return doc.Elem().Field(0).Interface().(EngineSettings), targets, nil
+	return doc.Elem().Field(0).Interface().(EngineSettings),
+		doc.Elem().Field(1).Interface().(map[string]DriverSettings), targets, nil
+}
+
+// resolveDrivers validates the [drivers] tables and reads each driver's secrets. A relative
+// program path is taken from the directory of nexalware.toml, where drivers also run.
+func resolveDrivers(config string, drivers map[string]DriverSettings, getenv func(string) string, tokenEnv string) ([]driverhost.Spec, error) {
+	dir, err := filepath.Abs(filepath.Dir(config))
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(drivers))
+	for name := range drivers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	specs := make([]driverhost.Spec, 0, len(names))
+	for _, name := range names {
+		ds := drivers[name]
+		where := "drivers." + name
+		switch {
+		case !driverNamePattern.MatchString(name):
+			return nil, fmt.Errorf("%s: a driver name must be 1-32 lowercase letters, digits or -, starting with a letter or digit", where)
+		case name == "nexalware":
+			return nil, fmt.Errorf("%s: the name %q is reserved", where, name)
+		case !slices.Contains(driverhost.Kinds, ds.Kind):
+			return nil, fmt.Errorf("%s: kind must be one of %s", where, strings.Join(driverhost.Kinds, ", "))
+		case len(ds.Command) == 0 || ds.Command[0] == "":
+			return nil, fmt.Errorf("%s: command must name the driver program, e.g. [\"./drivers/%s\"]", where, name)
+		}
+		command := slices.Clone(ds.Command)
+		if !filepath.IsAbs(command[0]) && strings.ContainsAny(command[0], `/\`) {
+			command[0] = filepath.Join(dir, command[0])
+		}
+		spec := driverhost.Spec{Name: name, Kind: ds.Kind, Command: command, Dir: dir, Secrets: map[string]string{}}
+		for _, secret := range ds.Secrets {
+			switch {
+			case !secretNamePattern.MatchString(secret):
+				return nil, fmt.Errorf("%s: secret %q is not a variable name", where, secret)
+			case secret == tokenEnv || secret == tokenEnv+"_FILE" || secret == driverhost.SocketEnv:
+				return nil, fmt.Errorf("%s: %s is never passed to drivers", where, secret)
+			}
+			value, err := Secret(getenv, secret)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", where, err)
+			}
+			if value == "" {
+				spec.Missing = append(spec.Missing, secret)
+				continue
+			}
+			spec.Secrets[secret] = value
+		}
+		specs = append(specs, spec)
+	}
+	return specs, nil
 }
 
 // Secret reads NAME, or the file named by NAME_FILE.

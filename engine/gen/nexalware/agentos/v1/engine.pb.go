@@ -1737,6 +1737,7 @@ func (*StatusRequest) Descriptor() ([]byte, []int) {
 //	providers: Configured provider names.
 //	known_providers: Every provider kind the engine supports.
 //	modules: Each module's health, in start order.
+//	drivers: Each driver in nexalware.toml, sorted by name.
 type StatusResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	EngineVersion  string                 `protobuf:"bytes,1,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
@@ -1746,6 +1747,7 @@ type StatusResponse struct {
 	StartedAtUnix  int64                  `protobuf:"varint,5,opt,name=started_at_unix,json=startedAtUnix,proto3" json:"started_at_unix,omitempty"`
 	Pid            int64                  `protobuf:"varint,6,opt,name=pid,proto3" json:"pid,omitempty"`
 	Modules        []*ModuleStatus        `protobuf:"bytes,7,rep,name=modules,proto3" json:"modules,omitempty"`
+	Drivers        []*DriverStatus        `protobuf:"bytes,8,rep,name=drivers,proto3" json:"drivers,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1829,6 +1831,13 @@ func (x *StatusResponse) GetModules() []*ModuleStatus {
 	return nil
 }
 
+func (x *StatusResponse) GetDrivers() []*DriverStatus {
+	if x != nil {
+		return x.Drivers
+	}
+	return nil
+}
+
 // ModuleStatus is one module's health.
 //
 // Fields:
@@ -1894,6 +1903,100 @@ func (x *ModuleStatus) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+// DriverStatus is one driver's condition.
+//
+// Fields:
+//
+//	name: The driver's name in nexalware.toml, e.g. "acme-llm".
+//	kind: e.g. "model".
+//	state: "starting", "ready", "restarting" or "failed".
+//	reason: Why it is not ready; empty when ready.
+//	version: The version the driver reported; empty until its handshake.
+//	restarts: How many times it was restarted since the engine started.
+type DriverStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	State         string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	Version       string                 `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	Restarts      int64                  `protobuf:"varint,6,opt,name=restarts,proto3" json:"restarts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DriverStatus) Reset() {
+	*x = DriverStatus{}
+	mi := &file_nexalware_agentos_v1_engine_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DriverStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DriverStatus) ProtoMessage() {}
+
+func (x *DriverStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_nexalware_agentos_v1_engine_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DriverStatus.ProtoReflect.Descriptor instead.
+func (*DriverStatus) Descriptor() ([]byte, []int) {
+	return file_nexalware_agentos_v1_engine_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *DriverStatus) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DriverStatus) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *DriverStatus) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *DriverStatus) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *DriverStatus) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *DriverStatus) GetRestarts() int64 {
+	if x != nil {
+		return x.Restarts
+	}
+	return 0
 }
 
 var File_nexalware_agentos_v1_engine_proto protoreflect.FileDescriptor
@@ -2020,7 +2123,7 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\n" +
 	"media_type\x18\x06 \x01(\tR\tmediaType\x12\x1a\n" +
 	"\bfallback\x18\a \x01(\bR\bfallback\"\x0f\n" +
-	"\rStatusRequest\"\x8e\x02\n" +
+	"\rStatusRequest\"\xcc\x02\n" +
 	"\x0eStatusResponse\x12%\n" +
 	"\x0eengine_version\x18\x01 \x01(\tR\rengineVersion\x12\x16\n" +
 	"\x06listen\x18\x02 \x01(\tR\x06listen\x12\x1c\n" +
@@ -2028,11 +2131,19 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\x0fknown_providers\x18\x04 \x03(\tR\x0eknownProviders\x12&\n" +
 	"\x0fstarted_at_unix\x18\x05 \x01(\x03R\rstartedAtUnix\x12\x10\n" +
 	"\x03pid\x18\x06 \x01(\x03R\x03pid\x12<\n" +
-	"\amodules\x18\a \x03(\v2\".nexalware.agentos.v1.ModuleStatusR\amodules\"P\n" +
+	"\amodules\x18\a \x03(\v2\".nexalware.agentos.v1.ModuleStatusR\amodules\x12<\n" +
+	"\adrivers\x18\b \x03(\v2\".nexalware.agentos.v1.DriverStatusR\adrivers\"P\n" +
 	"\fModuleStatus\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason*P\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x9a\x01\n" +
+	"\fDriverStatus\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\x12\x1a\n" +
+	"\brestarts\x18\x06 \x01(\x03R\brestarts*P\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vROLE_SYSTEM\x10\x01\x12\r\n" +
@@ -2069,7 +2180,7 @@ func file_nexalware_agentos_v1_engine_proto_rawDescGZIP() []byte {
 }
 
 var file_nexalware_agentos_v1_engine_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_nexalware_agentos_v1_engine_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_nexalware_agentos_v1_engine_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_nexalware_agentos_v1_engine_proto_goTypes = []any{
 	(Role)(0),                  // 0: nexalware.agentos.v1.Role
 	(FinishReason)(0),          // 1: nexalware.agentos.v1.FinishReason
@@ -2097,6 +2208,7 @@ var file_nexalware_agentos_v1_engine_proto_goTypes = []any{
 	(*StatusRequest)(nil),      // 23: nexalware.agentos.v1.StatusRequest
 	(*StatusResponse)(nil),     // 24: nexalware.agentos.v1.StatusResponse
 	(*ModuleStatus)(nil),       // 25: nexalware.agentos.v1.ModuleStatus
+	(*DriverStatus)(nil),       // 26: nexalware.agentos.v1.DriverStatus
 }
 var file_nexalware_agentos_v1_engine_proto_depIdxs = []int32{
 	4,  // 0: nexalware.agentos.v1.ContentPart.image:type_name -> nexalware.agentos.v1.Image
@@ -2116,25 +2228,26 @@ var file_nexalware_agentos_v1_engine_proto_depIdxs = []int32{
 	8,  // 14: nexalware.agentos.v1.TranscribeRequest.labels:type_name -> nexalware.agentos.v1.CallLabels
 	8,  // 15: nexalware.agentos.v1.SpeakRequest.labels:type_name -> nexalware.agentos.v1.CallLabels
 	25, // 16: nexalware.agentos.v1.StatusResponse.modules:type_name -> nexalware.agentos.v1.ModuleStatus
-	2,  // 17: nexalware.agentos.v1.Engine.Hello:input_type -> nexalware.agentos.v1.HelloRequest
-	16, // 18: nexalware.agentos.v1.Engine.ListModels:input_type -> nexalware.agentos.v1.ListModelsRequest
-	9,  // 19: nexalware.agentos.v1.Engine.Chat:input_type -> nexalware.agentos.v1.ChatRequest
-	9,  // 20: nexalware.agentos.v1.Engine.StreamChat:input_type -> nexalware.agentos.v1.ChatRequest
-	23, // 21: nexalware.agentos.v1.Engine.Status:input_type -> nexalware.agentos.v1.StatusRequest
-	19, // 22: nexalware.agentos.v1.Engine.Transcribe:input_type -> nexalware.agentos.v1.TranscribeRequest
-	21, // 23: nexalware.agentos.v1.Engine.Speak:input_type -> nexalware.agentos.v1.SpeakRequest
-	3,  // 24: nexalware.agentos.v1.Engine.Hello:output_type -> nexalware.agentos.v1.HelloResponse
-	18, // 25: nexalware.agentos.v1.Engine.ListModels:output_type -> nexalware.agentos.v1.ListModelsResponse
-	11, // 26: nexalware.agentos.v1.Engine.Chat:output_type -> nexalware.agentos.v1.ChatResponse
-	15, // 27: nexalware.agentos.v1.Engine.StreamChat:output_type -> nexalware.agentos.v1.ChatEvent
-	24, // 28: nexalware.agentos.v1.Engine.Status:output_type -> nexalware.agentos.v1.StatusResponse
-	20, // 29: nexalware.agentos.v1.Engine.Transcribe:output_type -> nexalware.agentos.v1.TranscribeResponse
-	22, // 30: nexalware.agentos.v1.Engine.Speak:output_type -> nexalware.agentos.v1.SpeakResponse
-	24, // [24:31] is the sub-list for method output_type
-	17, // [17:24] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	26, // 17: nexalware.agentos.v1.StatusResponse.drivers:type_name -> nexalware.agentos.v1.DriverStatus
+	2,  // 18: nexalware.agentos.v1.Engine.Hello:input_type -> nexalware.agentos.v1.HelloRequest
+	16, // 19: nexalware.agentos.v1.Engine.ListModels:input_type -> nexalware.agentos.v1.ListModelsRequest
+	9,  // 20: nexalware.agentos.v1.Engine.Chat:input_type -> nexalware.agentos.v1.ChatRequest
+	9,  // 21: nexalware.agentos.v1.Engine.StreamChat:input_type -> nexalware.agentos.v1.ChatRequest
+	23, // 22: nexalware.agentos.v1.Engine.Status:input_type -> nexalware.agentos.v1.StatusRequest
+	19, // 23: nexalware.agentos.v1.Engine.Transcribe:input_type -> nexalware.agentos.v1.TranscribeRequest
+	21, // 24: nexalware.agentos.v1.Engine.Speak:input_type -> nexalware.agentos.v1.SpeakRequest
+	3,  // 25: nexalware.agentos.v1.Engine.Hello:output_type -> nexalware.agentos.v1.HelloResponse
+	18, // 26: nexalware.agentos.v1.Engine.ListModels:output_type -> nexalware.agentos.v1.ListModelsResponse
+	11, // 27: nexalware.agentos.v1.Engine.Chat:output_type -> nexalware.agentos.v1.ChatResponse
+	15, // 28: nexalware.agentos.v1.Engine.StreamChat:output_type -> nexalware.agentos.v1.ChatEvent
+	24, // 29: nexalware.agentos.v1.Engine.Status:output_type -> nexalware.agentos.v1.StatusResponse
+	20, // 30: nexalware.agentos.v1.Engine.Transcribe:output_type -> nexalware.agentos.v1.TranscribeResponse
+	22, // 31: nexalware.agentos.v1.Engine.Speak:output_type -> nexalware.agentos.v1.SpeakResponse
+	25, // [25:32] is the sub-list for method output_type
+	18, // [18:25] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_nexalware_agentos_v1_engine_proto_init() }
@@ -2159,7 +2272,7 @@ func file_nexalware_agentos_v1_engine_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexalware_agentos_v1_engine_proto_rawDesc), len(file_nexalware_agentos_v1_engine_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   24,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

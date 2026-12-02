@@ -269,6 +269,7 @@ message StatusRequest {}
 //   providers: Configured provider names.
 //   known_providers: Every provider kind the engine supports.
 //   modules: Each module's health, in start order.
+//   drivers: Each driver in nexalware.toml, sorted by name.
 message StatusResponse {
   string engine_version = 1;
   string listen = 2;
@@ -277,6 +278,7 @@ message StatusResponse {
   int64 started_at_unix = 5;
   int64 pid = 6;
   repeated ModuleStatus modules = 7;
+  repeated DriverStatus drivers = 8;
 }
 
 // ModuleStatus is one module's health.
@@ -289,4 +291,22 @@ message ModuleStatus {
   string name = 1;
   string state = 2;
   string reason = 3;
+}
+
+// DriverStatus is one driver's condition.
+//
+// Fields:
+//   name: The driver's name in nexalware.toml, e.g. "acme-llm".
+//   kind: e.g. "model".
+//   state: "starting", "ready", "restarting" or "failed".
+//   reason: Why it is not ready; empty when ready.
+//   version: The version the driver reported; empty until its handshake.
+//   restarts: How many times it was restarted since the engine started.
+message DriverStatus {
+  string name = 1;
+  string kind = 2;
+  string state = 3;
+  string reason = 4;
+  string version = 5;
+  int64 restarts = 6;
 }

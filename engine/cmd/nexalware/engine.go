@@ -159,7 +159,29 @@ func printStatus() error {
 		st.GetEngineVersion(), st.GetPid(), st.GetListen(), uptime, logFile)
 	printProviders(st)
 	printModules(st)
+	printDrivers(st)
 	return nil
+}
+
+// printDrivers lists each driver's state, version and restarts.
+func printDrivers(st *agentosv1.StatusResponse) {
+	for i, d := range st.GetDrivers() {
+		label := "  drivers  "
+		if i > 0 {
+			label = "           "
+		}
+		line := d.GetName() + " (" + d.GetKind() + "): " + d.GetState()
+		if d.GetVersion() != "" {
+			line += ", version " + d.GetVersion()
+		}
+		if d.GetRestarts() > 0 {
+			line += fmt.Sprintf(", restarted %d times", d.GetRestarts())
+		}
+		if d.GetReason() != "" {
+			line += " (" + d.GetReason() + ")"
+		}
+		fmt.Println(label + " " + line)
+	}
 }
 
 // printModules lists each module's health, with the reason when it is not ready.

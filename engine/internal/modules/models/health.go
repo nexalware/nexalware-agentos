@@ -25,6 +25,7 @@ type Health struct {
 	circuits  map[string]*circuit
 	paused    map[string]time.Time
 	held      map[string]bool
+	down      map[string]bool
 }
 
 // circuit is one provider's breaker state.
@@ -47,6 +48,7 @@ func NewHealth(threshold int, openFor time.Duration, now func() time.Time, log *
 		circuits:  map[string]*circuit{},
 		paused:    map[string]time.Time{},
 		held:      map[string]bool{},
+		down:      map[string]bool{},
 	}
 }
 
@@ -54,7 +56,7 @@ func NewHealth(threshold int, openFor time.Duration, now func() time.Time, log *
 func (h *Health) SkipReason(provider, model string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.held[model] {
+	if h.held[model] || h.down[provider] {
 		return SkipNotReady
 	}
 	now := h.now()
@@ -135,6 +137,20 @@ func (h *Health) Release(model string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.held, model)
+}
+
+// HoldProvider skips every model of a provider until ReleaseProvider, e.g. while its driver restarts.
+func (h *Health) HoldProvider(provider string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.down[provider] = true
+}
+
+// ReleaseProvider lets a held provider's models be called again.
+func (h *Health) ReleaseProvider(provider string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.down, provider)
 }
 
 // pause skips a model until a time, dropping expired pauses to bound memory.

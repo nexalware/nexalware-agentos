@@ -2,27 +2,47 @@ package models
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/agentos/engine/internal/driverhost"
 	"github.com/nexalware/agentos/engine/internal/kernel"
 )
 
 const moduleName = "models"
 
-// Module is the models feature of the engine: providers, catalog, routing, voice and Ollama.
+// Module is the models feature of the engine: providers, model drivers, catalog, routing,
+// voice and Ollama.
 type Module struct {
 	client  *http.Client
 	service *Service
 
-	mu      sync.Mutex
-	ctx     context.Context
-	cancel  context.CancelFunc
-	ollama  map[string]*ollamaWatch
-	healthy bool
+	mu        sync.Mutex
+	ctx       context.Context
+	cancel    context.CancelFunc
+	log       *slog.Logger
+	ollama    map[string]*ollamaWatch
+	healthy   bool
+	base      *built
+	described map[string]*driverModels
+	following map[*driverhost.Driver]context.CancelFunc
+}
+
+// built is what routing is made from, kept so a driver's models can join or leave
+// routing without a reload.
+type built struct {
+	resolved  Resolved
+	catalog   *Catalog
+	providers []Provider
+	drivers   []*driverhost.Driver
+	health    *Health
+	runner    *Runner
 }
 
 // ollamaWatch is a running Ollama supervisor and the settings it was started with.
@@ -53,7 +73,9 @@ func NewModule() *Module {
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		ollama: map[string]*ollamaWatch{},
+		ollama:    map[string]*ollamaWatch{},
+		described: map[string]*driverModels{},
+		following: map[*driverhost.Driver]context.CancelFunc{},
 	}
 }
 
@@ -62,22 +84,31 @@ func (m *Module) Name() string {
 	return moduleName
 }
 
+// DriverKinds returns "model": model drivers join routing as providers.
+func (m *Module) DriverKinds() []string {
+	return []string{driverhost.KindModel}
+}
+
 // Settings returns an empty [models] section to decode into.
 func (m *Module) Settings() any {
 	return &Settings{}
 }
 
-// Start builds the providers, routing and Ollama supervisors from the settings.
+// Start builds the providers, routing and Ollama supervisors from the settings, and follows
+// each model driver so its models join routing once it is ready.
 func (m *Module) Start(ctx context.Context, env kernel.Env) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ctx, m.cancel = context.WithCancel(ctx)
-	router, runner, streamMax, err := m.build(env)
+	m.log = env.Log
+	b, err := m.build(env)
 	if err != nil {
 		m.cancel()
 		return err
 	}
-	m.service = NewService(router, runner, streamMax, env.Log)
+	router := m.router(b)
+	m.service = NewService(router, b.runner, b.resolved.StreamMax, env.Log)
+	m.commit(b, env)
 	if len(router.ProviderNames()) == 0 {
 		env.Log.Warn("no providers configured yet; fill in a key in .env, it is picked up on the next request")
 	}
@@ -89,36 +120,141 @@ func (m *Module) Start(ctx context.Context, env kernel.Env) error {
 func (m *Module) Reload(env kernel.Env) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	router, runner, _, err := m.build(env)
+	b, err := m.build(env)
 	if err != nil {
 		return err
 	}
-	m.service.Swap(router, runner)
+	router := m.router(b)
+	m.service.Swap(router, b.runner)
+	m.commit(b, env)
 	env.Log.Info("models reloaded", "providers", router.ProviderNames(), "catalog_models", len(router.Catalog().Chat))
 	return nil
 }
 
-// build creates providers, a fresh health tracker, the router and the runner.
-func (m *Module) build(env kernel.Env) (*Router, *Runner, time.Duration, error) {
+// build creates providers, a fresh health tracker and the runner. A driver's models are
+// skipped until it is ready and has described them.
+func (m *Module) build(env kernel.Env) (*built, error) {
 	resolved, err := env.Settings.(*Settings).Resolve(env.Getenv)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, err
 	}
 	env.Watch(resolved.Catalog)
 	catalog, err := LoadCatalogFile(resolved.Catalog)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, err
 	}
-	providers := make([]Provider, 0, len(resolved.Providers))
+	providers := make([]Provider, 0, len(resolved.Providers)+len(env.Drivers))
 	for _, p := range resolved.Providers {
 		providers = append(providers, buildProvider(p, m.client))
 	}
 	health := NewHealth(resolved.FailureThreshold, resolved.CircuitOpen, nil, env.Log)
+	for _, d := range env.Drivers {
+		if slices.ContainsFunc(providers, func(p Provider) bool { return p.Name() == d.Name() }) {
+			return nil, fmt.Errorf("drivers.%s has the same name as a model provider; rename one of them", d.Name())
+		}
+		providers = append(providers, NewDriverProvider(d))
+		if dm := m.described[d.Name()]; dm == nil || dm.driver != d || d.Status().State != driverhost.Ready {
+			health.HoldProvider(d.Name())
+		}
+	}
 	m.superviseOllama(resolved, catalog, health, env)
-	router := NewRouter(providers, catalog, resolved.FallbackModels, env.Log)
 	runner := NewRunner(health, resolved.Timeout, resolved.AttemptTimeout, env.Log)
-	m.healthy = len(providers) > 0
-	return router, runner, resolved.StreamMax, nil
+	return &built{resolved: resolved, catalog: catalog, providers: providers, drivers: env.Drivers, health: health, runner: runner}, nil
+}
+
+// router builds routing from the settings and the models the drivers described.
+func (m *Module) router(b *built) *Router {
+	var described []*driverModels
+	for _, d := range b.drivers {
+		if dm := m.described[d.Name()]; dm != nil && dm.driver == d {
+			described = append(described, dm)
+		}
+	}
+	return NewRouter(b.providers, b.catalog.withDrivers(described), b.resolved.FallbackModels, m.log)
+}
+
+// commit keeps what routing was built from and follows the drivers it uses. The caller holds m.mu.
+func (m *Module) commit(b *built, env kernel.Env) {
+	m.base = b
+	m.healthy = len(b.providers) > 0
+	next := map[*driverhost.Driver]context.CancelFunc{}
+	for _, d := range b.drivers {
+		if cancel, ok := m.following[d]; ok {
+			next[d] = cancel
+			delete(m.following, d)
+			continue
+		}
+		ctx, cancel := context.WithCancel(m.ctx)
+		next[d] = cancel
+		go m.follow(ctx, d, env.Log.With("driver", d.Name()))
+	}
+	for d, cancel := range m.following {
+		cancel()
+		if dm := m.described[d.Name()]; dm != nil && dm.driver == d {
+			delete(m.described, d.Name())
+		}
+	}
+	m.following = next
+}
+
+// follow updates routing whenever a driver's state changes, until ctx ends.
+func (m *Module) follow(ctx context.Context, d *driverhost.Driver, log *slog.Logger) {
+	changes, stop := d.Watch()
+	defer stop()
+	for {
+		m.driverChanged(ctx, d, log)
+		select {
+		case <-ctx.Done():
+			return
+		case <-changes:
+		}
+	}
+}
+
+// driverChanged skips a driver's models while it is down; once it is ready, it asks for
+// its models, adds them to routing and stops skipping them.
+func (m *Module) driverChanged(ctx context.Context, d *driverhost.Driver, log *slog.Logger) {
+	if d.Status().State != driverhost.Ready {
+		m.hold(ctx, d)
+		return
+	}
+	dm, err := describe(ctx, d)
+	if err != nil {
+		if ctx.Err() == nil && d.Status().State == driverhost.Ready {
+			log.Warn("driver did not list its models; they are skipped until it restarts", "reason", reasonOf(err))
+		}
+		m.hold(ctx, d)
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() != nil || m.base == nil {
+		return
+	}
+	old := m.described[d.Name()]
+	m.described[d.Name()] = dm
+	if old == nil || old.driver != d || !dm.same(old) {
+		m.service.Swap(m.router(m.base), m.base.runner)
+	}
+	if !dm.same(old) {
+		log.Info("driver models joined routing", "chat_models", len(dm.chat),
+			"transcription_models", len(dm.transcription), "speech_models", len(dm.speech))
+		if len(dm.skipped) > 0 {
+			log.Warn("driver listed models that are invalid; they are ignored", "models", dm.skipped)
+		}
+	}
+	if d.Status().State == driverhost.Ready {
+		m.base.health.ReleaseProvider(d.Name())
+	}
+}
+
+// hold skips a driver's models on the routing in force.
+func (m *Module) hold(ctx context.Context, d *driverhost.Driver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() == nil && m.base != nil {
+		m.base.health.HoldProvider(d.Name())
+	}
 }
 
 // buildProvider creates the adapter for a provider's kind; Ollama and Anthropic have no audio.

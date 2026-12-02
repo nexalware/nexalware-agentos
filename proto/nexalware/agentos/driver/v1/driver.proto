@@ -1,0 +1,257 @@
+syntax = "proto3";
+
+package nexalware.agentos.driver.v1;
+
+option go_package = "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1;driverv1";
+
+// DriverService is what every driver serves, whatever its kind.
+//
+// The engine starts a driver with a clean environment holding only the secrets listed in
+// its manifest and NEXALWARE_DRIVER_SOCKET, the Unix socket the driver must listen on.
+// The driver should exit when its standard input closes, which happens when the engine stops.
+service DriverService {
+  // Handshake agrees on a driver-protocol version and identifies the driver.
+  rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+
+  // Health reports whether the driver can take calls now.
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+// HandshakeRequest offers the driver-protocol versions the engine speaks.
+//
+// Fields:
+//   protocol_versions: e.g. ["v1"]; the driver picks one it speaks.
+message HandshakeRequest {
+  repeated string protocol_versions = 1;
+}
+
+// Kind is what a driver provides.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_MODEL = 1;
+}
+
+// HandshakeResponse identifies the driver.
+//
+// Fields:
+//   protocol_version: The version the driver chose from the request.
+//   kind: Must match the kind in the engine's manifest.
+//   name: The driver's own name, e.g. "acme-llm"; for logs.
+//   version: The driver's own version, e.g. "1.4.0"; for logs.
+message HandshakeResponse {
+  string protocol_version = 1;
+  Kind kind = 2;
+  string name = 3;
+  string version = 4;
+}
+
+// HealthRequest asks whether the driver can take calls.
+message HealthRequest {}
+
+// HealthResponse reports the driver's condition.
+//
+// Fields:
+//   ready: True when calls may be sent.
+//   reason: Why it is not ready; empty when ready.
+message HealthResponse {
+  bool ready = 1;
+  string reason = 2;
+}
+
+// ModelDriverService is served by drivers of kind model. Errors use gRPC status codes:
+// INVALID_ARGUMENT for a request the model refuses, UNAUTHENTICATED or PERMISSION_DENIED for
+// a bad key, NOT_FOUND for an unknown model, RESOURCE_EXHAUSTED for a rate limit (with an
+// optional "retry-after" trailer in seconds), UNIMPLEMENTED for an optional call the driver
+// does not offer, and UNAVAILABLE or DEADLINE_EXCEEDED for an outage. Any other code is
+// treated as an outage.
+service ModelDriverService {
+  // Describe lists the driver's models and what each can do.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+
+  // Complete runs one completion.
+  rpc Complete(CompleteRequest) returns (CompleteResponse);
+
+  // StreamComplete streams one completion: text pieces, then the finished reply.
+  rpc StreamComplete(StreamCompleteRequest) returns (stream StreamCompleteResponse);
+
+  // Transcribe turns a recording into text. Optional.
+  rpc Transcribe(TranscribeRequest) returns (TranscribeResponse);
+
+  // Synthesize turns text into speech. Optional.
+  rpc Synthesize(SynthesizeRequest) returns (SynthesizeResponse);
+}
+
+// DescribeRequest asks for the driver's models.
+message DescribeRequest {}
+
+// Tier is a model quality level; it decides which "nexalware/<tier>" requests may use the model.
+enum Tier {
+  TIER_UNSPECIFIED = 0;
+  TIER_FRONTIER = 1;
+  TIER_STANDARD = 2;
+  TIER_SMALL = 3;
+}
+
+// ChatModel is one chat model the driver serves.
+//
+// Fields:
+//   name: The driver's own name for it, e.g. "large"; the engine calls it "<driver>/<name>".
+//   tier: Unspecified keeps the model out of tier aliases; it is then used only when named.
+//   context_window: Tokens of input and output the model can hold.
+//   accepts_images: True when messages may contain images.
+//   min_image_side: The smallest image width or height in pixels; 0 means any.
+//   max_output_tokens: The most tokens one reply may have; 0 means no limit beyond the context.
+//   stop_sequences_unreliable: True when stop sequences do not behave as callers expect.
+message ChatModel {
+  string name = 1;
+  Tier tier = 2;
+  int64 context_window = 3;
+  bool accepts_images = 4;
+  int32 min_image_side = 5;
+  int64 max_output_tokens = 6;
+  bool stop_sequences_unreliable = 7;
+}
+
+// AudioModel is one transcription or speech model the driver serves.
+//
+// Fields:
+//   name: The driver's own name for it.
+//   voices: Speech models only; the first is the default.
+//   formats: Speech models only: any of "wav", "mp3", "flac" and "ogg".
+message AudioModel {
+  string name = 1;
+  repeated string voices = 2;
+  repeated string formats = 3;
+}
+
+// DescribeResponse lists the driver's models.
+message DescribeResponse {
+  repeated ChatModel chat_models = 1;
+  repeated AudioModel transcription_models = 2;
+  repeated AudioModel speech_models = 3;
+}
+
+// Role is the author of a message.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_SYSTEM = 1;
+  ROLE_USER = 2;
+  ROLE_ASSISTANT = 3;
+}
+
+// Image is an inline image the engine has already validated.
+//
+// Fields:
+//   data: Raw bytes, not base64.
+message Image {
+  string media_type = 1;
+  bytes data = 2;
+  int32 width = 3;
+  int32 height = 4;
+}
+
+// Part is one piece of a message.
+message Part {
+  oneof content {
+    string text = 1;
+    Image image = 2;
+  }
+}
+
+// Message is one message of a conversation.
+message Message {
+  Role role = 1;
+  repeated Part parts = 2;
+}
+
+// CompleteRequest is one completion.
+//
+// Fields:
+//   model: The driver's own model name, without the "<driver>/" prefix.
+//   max_tokens: Unset lets the driver choose.
+//   temperature: Unset lets the driver choose.
+message CompleteRequest {
+  string model = 1;
+  repeated Message messages = 2;
+  optional int32 max_tokens = 3;
+  optional double temperature = 4;
+  repeated string stop = 5;
+}
+
+// FinishReason says why generation stopped.
+enum FinishReason {
+  FINISH_REASON_UNSPECIFIED = 0;
+  FINISH_REASON_STOP = 1;
+  FINISH_REASON_LENGTH = 2;
+  FINISH_REASON_CONTENT_FILTER = 3;
+  FINISH_REASON_OTHER = 4;
+}
+
+// Usage counts tokens.
+message Usage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 cache_read_tokens = 3;
+  int64 cache_write_tokens = 4;
+}
+
+// CompleteResponse is a whole reply.
+//
+// Fields:
+//   response_id: The upstream's id for the reply, if any; for logs.
+//   model: The upstream's exact model name, if it differs; for logs.
+message CompleteResponse {
+  string text = 1;
+  FinishReason finish_reason = 2;
+  Usage usage = 3;
+  string response_id = 4;
+  string model = 5;
+}
+
+// StreamCompleteRequest is one streamed completion.
+message StreamCompleteRequest {
+  CompleteRequest request = 1;
+}
+
+// StreamCompleteResponse is a piece of text, or the finished reply as the last message.
+message StreamCompleteResponse {
+  oneof event {
+    string text = 1;
+    CompleteResponse done = 2;
+  }
+}
+
+// TranscribeRequest is one recording to turn into text.
+//
+// Fields:
+//   language: An ISO 639-1 code such as "en"; empty lets the model detect it.
+message TranscribeRequest {
+  string model = 1;
+  string media_type = 2;
+  bytes audio = 3;
+  string language = 4;
+}
+
+// TranscribeResponse is the recording's text.
+//
+// Fields:
+//   duration_seconds: Unset when the model does not report it.
+message TranscribeResponse {
+  string text = 1;
+  string language = 2;
+  optional double duration_seconds = 3;
+}
+
+// SynthesizeRequest is text to speak.
+message SynthesizeRequest {
+  string model = 1;
+  string text = 2;
+  string voice = 3;
+  string format = 4;
+}
+
+// SynthesizeResponse is the spoken audio.
+message SynthesizeResponse {
+  bytes audio = 1;
+  string media_type = 2;
+}

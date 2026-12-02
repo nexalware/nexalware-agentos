@@ -90,7 +90,8 @@ How the kernel uses modules:
 
 ```
 engine/
-  internal/kernel/            kernel, Module, Env, registrar, lifecycle, settings, Hello and Status; drivers later
+  internal/kernel/            kernel, Module, Env, registrar, lifecycle, settings, Hello and Status, the drivers manifest
+  internal/driverhost/        starting, handshaking, health-checking and restarting drivers
   internal/modules/models/    today's internal/models, its [models] settings and its protocol methods
   internal/transport/         listening socket, engine token, the Nexalware error format
   cmd/nexalware-engine/       flags, then kernel.Run: about 30 lines
@@ -205,9 +206,19 @@ Each phase ends with every existing test passing and nothing changed for users u
 |---|---|---|
 | 1 ✅ | Kernel, Module, Env; models becomes a module; transport split out; module status | The engine behaves exactly as before, and `engine status` lists modules |
 | 2 ✅ | `buf` lint and breaking check; conformance harness, first scenarios, Python runner | The Python SDK passes. A deliberately breaking proto change fails `make check`. |
-| 3 | Driver protocol; driver host with manifest, clean environment and supervision; model drivers in routing | A test driver serves chat, falls back, crashes and is restarted, and its models are skipped meanwhile |
+| 3 ✅ | Driver protocol; driver host with manifest, clean environment and supervision; model drivers in routing | A test driver serves chat, falls back, crashes and is restarted, and its models are skipped meanwhile |
 | 4 | `driverkit`, `driver new`, `driver test` | A generated driver passes `driver test` unchanged |
 | 5 | Public `engine` package; `nexalware-engine` built on it | An example program embeds the engine and passes the conformance suite |
+
+### As built in Phase 3
+
+Phase 3 follows section 3, with these details settled while building it:
+- **Sockets on every system.** Drivers listen on a Unix socket on Windows too, which Windows 10 and later support, instead of a named pipe. One transport keeps the driver kit simple.
+- **Drivers never outlive the engine.** The engine holds the driver's standard input open. A driver exits when it closes, which also covers an engine that is killed.
+- **Failed is final until the settings change.** A driver with another protocol version or kind is not restarted. Saving `nexalware.toml` tries it again.
+- **Restart delays reset** after a driver has run for 60 seconds, so an old crash does not slow the next restart.
+- **Models describe themselves.** `Describe` gives each model's tier, context window, image input and output limit. A model with no tier is used only when named. Entries in the catalog file win over what a driver says.
+- **Status lists drivers.** `Status` gained a `drivers` field with each driver's state, version and restarts. The change only adds fields.
 
 ## Consequences
 

@@ -113,6 +113,38 @@ One usage log line per model call, as today, now with `run_id`, `agent` and `ste
 
 Message content and tool arguments are never logged.
 
+### 8. Agents as tools
+
+One agent can use another as a tool. A writer agent can call a researcher agent, which has its own instructions, model and tools:
+
+```python
+researcher = Agent(name="researcher", model="nexalware/standard", tools=[search_web])
+writer = Agent(model="nexalware/frontier", tools=[researcher.as_tool("Finds facts on the web.")])
+writer.run("Write a short brief on soil sensors.")
+```
+
+**How it runs:**
+- `as_tool()` adds a tool entry whose kind is `agent` and which carries the child's whole agent spec. The tool's arguments are `{"task": string}`.
+- When the parent's model calls it, the **engine** runs the child's loop inside the same `RunAgent` stream. It does not go through the SDK.
+- The child's own tool calls reach the SDK as ordinary `ToolCallRequested` messages. Each carries the `run_id` of the agent that asked, so the SDK runs the right function.
+- The child's final text goes back to the parent's model as the tool result, wrapped as data like any tool result.
+
+**Rules:**
+- **A fresh context.** The child sees only the task it was given, never the parent's conversation or memory. Nothing leaks between agents unless the parent passes it on.
+- **Shared limits.** The child has its own `max_steps`. Its time and cost count against the parent's `timeout_seconds` and `max_cost_usd`, so nesting can never escape the budget.
+- **Failures stay contained.** A child that fails or hits a limit returns an error result to the parent's model, which can recover. It does not end the parent's run.
+- **Bounded depth.** Specs are sent inline as a tree, so an agent cannot call itself. Nesting is limited to 3 levels.
+- **Approvals pass up.** A child's `requires_approval` tool raises `ApprovalRequired` on the same stream, and the parent's approver decides.
+- **Observability.** Each child run has its own `run_id` and the parent's as `parent_run_id` in logs.
+
+**When to use which:**
+
+| Use | When |
+|---|---|
+| One agent with tools | One job that takes minutes and whose steps the model can choose |
+| Agents as tools | Several specialists, each with its own tools and instructions, and the model decides who works when |
+| A workflow ([ADR 0006](0006-workflows.md)) | You decide the order of steps, the work may take hours or days, or it must survive restarts and wait for people |
+
 ### Out of v0
 
 - `knowledge=` (RAG)
@@ -120,7 +152,7 @@ Message content and tool arguments are never logged.
 - structured output (`output=`)
 - streaming the final text word by word
 - durable runs and approvals
-- workflows
+- workflows ([ADR 0006](0006-workflows.md))
 - tools as out-of-process drivers (the extensibility ADR)
 
 The SDK refuses these arguments with a clear "not yet available" message instead of ignoring them.
@@ -131,4 +163,4 @@ The SDK refuses these arguments with a clear "not yet available" message instead
 - Every provider adapter gains tool calling. Each needs live tests for: a tool call, a parallel tool call, a tool error, and a mid-run fallback to another provider.
 - The catalog gains `features` and prices, which must be kept current. `nexalware agentos models check` will flag missing prices.
 - SQLite adds one pure-Go dependency and one file in `.nexalware/`.
-- The conformance suite gains its first agent scenarios: a tool call, invalid arguments, a tool exception, each limit, approve and reject, cancellation, and mid-run fallback.
+- The conformance suite gains its first agent scenarios: a tool call, invalid arguments, a tool exception, each limit, approve and reject, cancellation, mid-run fallback, and an agent used as a tool with its limits shared.
