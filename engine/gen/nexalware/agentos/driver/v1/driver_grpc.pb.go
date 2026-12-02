@@ -27,11 +27,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// DriverService is what every driver serves, whatever its kind.
-//
-// The engine starts a driver with a clean environment holding only the secrets listed in
-// its manifest and NEXALWARE_DRIVER_SOCKET, the Unix socket the driver must listen on.
-// The driver should exit when its standard input closes, which happens when the engine stops.
+// DriverService is served by every driver.
 type DriverServiceClient interface {
 	// Handshake agrees on a driver-protocol version and identifies the driver.
 	Handshake(ctx context.Context, in *HandshakeRequest, opts ...grpc.CallOption) (*HandshakeResponse, error)
@@ -71,11 +67,7 @@ func (c *driverServiceClient) Health(ctx context.Context, in *HealthRequest, opt
 // All implementations must embed UnimplementedDriverServiceServer
 // for forward compatibility.
 //
-// DriverService is what every driver serves, whatever its kind.
-//
-// The engine starts a driver with a clean environment holding only the secrets listed in
-// its manifest and NEXALWARE_DRIVER_SOCKET, the Unix socket the driver must listen on.
-// The driver should exit when its standard input closes, which happens when the engine stops.
+// DriverService is served by every driver.
 type DriverServiceServer interface {
 	// Handshake agrees on a driver-protocol version and identifies the driver.
 	Handshake(context.Context, *HandshakeRequest) (*HandshakeResponse, error)
@@ -186,12 +178,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// ModelDriverService is served by drivers of kind model. Errors use gRPC status codes:
-// INVALID_ARGUMENT for a request the model refuses, UNAUTHENTICATED or PERMISSION_DENIED for
-// a bad key, NOT_FOUND for an unknown model, RESOURCE_EXHAUSTED for a rate limit (with an
-// optional "retry-after" trailer in seconds), UNIMPLEMENTED for an optional call the driver
-// does not offer, and UNAVAILABLE or DEADLINE_EXCEEDED for an outage. Any other code is
-// treated as an outage.
+// ModelDriverService is served by model drivers.
 type ModelDriverServiceClient interface {
 	// Describe lists the driver's models and what each can do.
 	Describe(ctx context.Context, in *DescribeRequest, opts ...grpc.CallOption) (*DescribeResponse, error)
@@ -276,12 +263,7 @@ func (c *modelDriverServiceClient) Synthesize(ctx context.Context, in *Synthesiz
 // All implementations must embed UnimplementedModelDriverServiceServer
 // for forward compatibility.
 //
-// ModelDriverService is served by drivers of kind model. Errors use gRPC status codes:
-// INVALID_ARGUMENT for a request the model refuses, UNAUTHENTICATED or PERMISSION_DENIED for
-// a bad key, NOT_FOUND for an unknown model, RESOURCE_EXHAUSTED for a rate limit (with an
-// optional "retry-after" trailer in seconds), UNIMPLEMENTED for an optional call the driver
-// does not offer, and UNAVAILABLE or DEADLINE_EXCEEDED for an outage. Any other code is
-// treated as an outage.
+// ModelDriverService is served by model drivers.
 type ModelDriverServiceServer interface {
 	// Describe lists the driver's models and what each can do.
 	Describe(context.Context, *DescribeRequest) (*DescribeResponse, error)

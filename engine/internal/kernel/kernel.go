@@ -53,9 +53,7 @@ func New(opts Options) *Kernel {
 	return &Kernel{opts: opts}
 }
 
-// Run starts every module, serves on the configured address until ctx ends, then stops
-// the modules in reverse order. A module that fails to start stops the engine with an
-// error naming it.
+// Run starts the modules and serves until ctx ends.
 func (k *Kernel) Run(ctx context.Context) error {
 	return k.run(ctx, nil)
 }
@@ -152,9 +150,7 @@ func (k *Kernel) server() (*grpc.Server, error) {
 	return server, nil
 }
 
-// Check reloads the settings if a watched file changed since the last check. Settings
-// that fail to load are reported once and the last working ones stay in force; a module
-// that rejects its new settings keeps its old ones.
+// Check reloads the settings when a watched file changed.
 func (k *Kernel) Check() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -224,9 +220,7 @@ func (k *Kernel) checkDriverKinds(snap Snapshot) error {
 	return nil
 }
 
-// syncDrivers starts drivers that are new, changed or failed, and stops those no longer
-// listed. Replaced drivers stop in the background so a reload never waits for them.
-// The caller holds k.mu.
+// syncDrivers starts new or changed drivers and stops removed ones; the caller holds k.mu.
 func (k *Kernel) syncDrivers(specs []driverhost.Spec) {
 	next := make(map[string]*driverhost.Driver, len(specs))
 	for _, spec := range specs {

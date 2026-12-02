@@ -1,5 +1,4 @@
-// Package kernel runs the engine: it loads settings, starts modules in order, serves
-// the AgentOS protocol, reloads changed settings and stops modules in reverse order.
+// Package kernel runs the engine's modules and drivers.
 package kernel
 
 import (

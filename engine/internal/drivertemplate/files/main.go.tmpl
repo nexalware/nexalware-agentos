@@ -1,0 +1,72 @@
+// Command {{.Name}} is a Nexalware AgentOS model driver.
+package main
+
+import (
+	"context"
+	"strings"
+
+	"github.com/nexalware/agentos/engine/driverkit"
+)
+
+// version is the driver's version.
+var version = "0.1.0"
+
+// driver serves this driver's models.
+type driver struct{}
+
+// Models lists the models this driver serves.
+func (driver) Models(context.Context) (driverkit.Models, error) {
+	return driverkit.Models{
+		Chat: []driverkit.ChatModel{
+			{Name: "echo", Tier: driverkit.TierNone, ContextWindow: 8192},
+		},
+	}, nil
+}
+
+// Complete answers one request.
+func (driver) Complete(_ context.Context, req driverkit.Request) (driverkit.Reply, error) {
+	question := lastUserText(req.Messages)
+	if question == "" {
+		return driverkit.Reply{}, driverkit.Rejected("the request has no user message")
+	}
+	answer := "You said: " + question
+	return driverkit.Reply{
+		Text:         answer,
+		FinishReason: driverkit.FinishStop,
+		Usage: driverkit.Usage{
+			InputTokens:  int64(len(strings.Fields(question))),
+			OutputTokens: int64(len(strings.Fields(answer))),
+		},
+	}, nil
+}
+
+// Stream sends the answer one word at a time, then returns the finish reason and usage.
+func (d driver) Stream(ctx context.Context, req driverkit.Request, send func(string) error) (driverkit.Reply, error) {
+	reply, err := d.Complete(ctx, req)
+	if err != nil {
+		return driverkit.Reply{}, err
+	}
+	for i, word := range strings.Fields(reply.Text) {
+		if i > 0 {
+			word = " " + word
+		}
+		if err := send(word); err != nil {
+			return driverkit.Reply{}, err
+		}
+	}
+	return reply, nil
+}
+
+// lastUserText returns the text of the last user message.
+func lastUserText(messages []driverkit.Message) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == driverkit.RoleUser {
+			return strings.TrimSpace(messages[i].Text())
+		}
+	}
+	return ""
+}
+
+func main() {
+	driverkit.Main(driverkit.Info{Name: "{{.Name}}", Version: version}, driver{})
+}

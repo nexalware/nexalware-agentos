@@ -94,11 +94,12 @@ type catalogFile struct {
 	Speech        []AudioModel `toml:"speech"`
 }
 
-// Catalog lists models in preference order: chat within each tier, then audio models.
+// Catalog lists models in preference order; Named holds models without a tier.
 type Catalog struct {
 	Chat          []ChatModel
 	Transcription []AudioModel
 	Speech        []AudioModel
+	Named         []ChatModel
 }
 
 // BuiltinCatalog returns the catalog shipped with the engine.

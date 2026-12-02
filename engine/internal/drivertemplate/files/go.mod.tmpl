@@ -1,0 +1,9 @@
+module {{.Module}}
+
+go {{.GoVersion}}
+{{- if .EnginePath}}
+
+require github.com/nexalware/agentos/engine v0.0.0
+
+replace github.com/nexalware/agentos/engine => {{.EnginePath}}
+{{- end}}

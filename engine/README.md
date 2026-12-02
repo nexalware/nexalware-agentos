@@ -98,7 +98,25 @@ secrets = ["ACME_API_KEY"]               # the only variables from the environme
 - **Trust:** a driver runs with your permissions, like any program you install. The engine limits its secrets but not its network or file access. Install only drivers you trust.
 - **Status:** `nexalware agentos engine status` shows each driver's state, version and restarts.
 
-The protocol is in [`proto/nexalware/agentos/driver/v1/driver.proto`](../proto/nexalware/agentos/driver/v1/driver.proto). A driver should exit when its standard input closes, so it never outlives the engine.
+The protocol is in [`proto/nexalware/agentos/driver/v1/driver.proto`](../proto/nexalware/agentos/driver/v1/driver.proto). A driver:
+- listens on the Unix socket named by `NEXALWARE_DRIVER_SOCKET`
+- exits when its standard input closes, so it never outlives the engine
+- reports errors with gRPC codes: `INVALID_ARGUMENT` for a refused request, `UNAUTHENTICATED` for a bad key, `NOT_FOUND` for an unknown model, `RESOURCE_EXHAUSTED` for a rate limit (optionally with a `retry-after` trailer in seconds), `UNIMPLEMENTED` for an optional call it does not offer, and `UNAVAILABLE` or `DEADLINE_EXCEEDED` for an outage
+- sends streamed text as pieces, then the finished reply last; text in the finished reply counts as one more piece
+
+### Writing a driver
+
+The Go driver kit, `github.com/nexalware/agentos/engine/driverkit`, does the handshake, health checks, serving, shutdown and error mapping. A model driver is one type with `Models` and `Complete`, plus `Stream`, `Transcribe` or `Synthesize` if it offers them:
+
+```bash
+nexalware agentos driver new acme-llm -kind model     # a working project that serves an echo model
+cd acme-llm && go mod tidy && go build -o acme-llm .
+nexalware agentos driver test -- ./acme-llm           # start it as the engine would and check it
+```
+
+`driver test` checks the handshake, health, the model list, chat, streaming, an unknown model, a cancelled stream, voice and shutdown. Give it the driver's secrets with `-secret NAME`. Chat and voice checks make a few small calls to the driver's models, so a driver for a paid API costs a little to test. Drivers in other languages pass the same checks by implementing the protocol directly.
+
+The kit passes on only the messages of its own errors (`driverkit.Rejected`, `RateLimited` and so on), because callers see them. Any other error is reported as an outage without its text, since it may contain a key or an address.
 
 ## Behaviour
 
@@ -131,10 +149,13 @@ The engine is a small kernel running modules ([ADR 0005](../docs/adr/0005-kernel
 | Path | Role |
 |---|---|
 | `cmd/nexalware-engine` | The engine program: flags, then the kernel with its modules |
-| `cmd/nexalware` | Command-line client: `init`, `engine`, `chat`, `transcribe`, `speak`, `models`, `ollama`, `conformance` |
+| `cmd/nexalware` | Command-line client: `init`, `engine`, `chat`, `transcribe`, `speak`, `models`, `ollama`, `conformance`, `driver` |
 | `internal/kernel` | Starts drivers, then modules in order, and stops them in reverse; settings, the `[drivers]` manifest and hot reload; assembles the protocol from module methods; `Hello` and `Status` |
 | `internal/modules/models` | The models module: providers, model drivers, catalog, images and audio, health, router, runner, Ollama supervisor, its `[models]` settings and protocol methods |
 | `internal/driverhost` | Starts drivers in a clean environment, handshakes, health checks and restarts; a test driver in `testdriver/` |
+| `driverkit` | The public Go driver kit, versioned with the driver protocol |
+| `internal/drivercheck` | The checks behind `nexalware agentos driver test` |
+| `internal/drivertemplate` | The project `nexalware agentos driver new` creates |
 | `conformance` | The SDK conformance scenarios and the runner protocol ([README](conformance/README.md)) |
 | `internal/conformance` | The harness: fake providers, an engine per scenario, the runner connection, matching; a Go reference runner in its tests |
 | `internal/transport` | Listening socket, engine token, the Nexalware error format |

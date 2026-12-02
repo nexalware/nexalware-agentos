@@ -13,3 +13,5 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - SDK conformance suite that runs offline against fake providers.
 - Model drivers: separate programs declared in `[drivers.<name>]` that add models to routing. The engine starts each in a clean environment with only its listed secrets, checks its health, restarts it after a crash, and skips its models while it is down. The driver protocol is `nexalware.agentos.driver.v1`.
 - `Status` reports each driver's state, version and restarts; `nexalware agentos engine status` shows them.
+- Go driver kit `driverkit`: a model driver is one type with `Models` and `Complete`; the kit does the handshake, health, serving, shutdown and error mapping.
+- `nexalware agentos driver new` creates a working driver project; `nexalware agentos driver test` starts a driver as the engine would and checks it against the driver protocol.

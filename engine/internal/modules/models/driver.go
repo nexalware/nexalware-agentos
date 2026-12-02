@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -95,6 +96,9 @@ func (p *DriverProvider) Stream(ctx context.Context, req Request) iter.Seq2[Even
 				}
 			case *driverv1.StreamCompleteResponse_Done:
 				end := fromDriverCompletion(ev.Done, req.Model)
+				if end.Text != "" && !yield(Event{Text: end.Text}, nil) {
+					return
+				}
 				yield(Event{End: &end}, nil)
 				return
 			}
@@ -137,8 +141,7 @@ func (p *DriverProvider) Synthesize(ctx context.Context, req SpeechRequest) (Spe
 	return Speech{Audio: res.GetAudio(), MediaType: boundedID(res.GetMediaType())}, nil
 }
 
-// error maps a driver's gRPC status to the engine's error codes, so fallback, circuit
-// breakers and rate-limit pauses treat drivers like built-in providers.
+// error maps a driver's gRPC status to the engine's error codes.
 func (p *DriverProvider) error(ctx context.Context, err error, trailer metadata.MD) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -250,6 +253,7 @@ func fromDriverCompletion(res *driverv1.CompleteResponse, model string) Completi
 type driverModels struct {
 	driver        *driverhost.Driver
 	chat          []ChatModel
+	named         []ChatModel
 	transcription []AudioModel
 	speech        []AudioModel
 	skipped       []string
@@ -271,12 +275,9 @@ func describe(ctx context.Context, d *driverhost.Driver) (*driverModels, error) 
 	prefix := d.Name() + "/"
 	for _, m := range res.GetChatModels()[:min(len(res.GetChatModels()), maxDriverModels)] {
 		tier := tierOf(m.GetTier())
-		if tier == "" {
-			continue
-		}
 		entry := ChatModel{
 			Model:           prefix + m.GetName(),
-			Tier:            tier,
+			Tier:            cmp.Or(tier, TierSmall),
 			ContextWindow:   m.GetContextWindow(),
 			Inputs:          []string{"text"},
 			MinImageSide:    max(int(m.GetMinImageSide()), 1),
@@ -288,8 +289,14 @@ func describe(ctx context.Context, d *driverhost.Driver) (*driverModels, error) 
 		if m.GetStopSequencesUnreliable() {
 			entry.StopSequences = new(false)
 		}
-		if validateChatModel(entry) != nil || slices.ContainsFunc(out.chat, func(c ChatModel) bool { return c.Model == entry.Model }) {
+		listed := func(c ChatModel) bool { return c.Model == entry.Model }
+		if validateChatModel(entry) != nil || slices.ContainsFunc(out.chat, listed) || slices.ContainsFunc(out.named, listed) {
 			out.skipped = append(out.skipped, label(entry.Model))
+			continue
+		}
+		if tier == "" {
+			entry.Tier = ""
+			out.named = append(out.named, entry)
 			continue
 		}
 		out.chat = append(out.chat, entry)
@@ -321,9 +328,10 @@ func (dm *driverModels) same(other *driverModels) bool {
 	if other == nil {
 		return false
 	}
-	return slices.EqualFunc(dm.chat, other.chat, func(a, b ChatModel) bool {
+	sameChat := func(a, b ChatModel) bool {
 		return a.Model == b.Model && a.Tier == b.Tier && a.abilities() == b.abilities()
-	}) &&
+	}
+	return slices.EqualFunc(dm.chat, other.chat, sameChat) && slices.EqualFunc(dm.named, other.named, sameChat) &&
 		slices.EqualFunc(dm.transcription, other.transcription, sameAudio) &&
 		slices.EqualFunc(dm.speech, other.speech, sameAudio)
 }
@@ -355,14 +363,19 @@ func label(s string) string {
 	return s
 }
 
-// withDrivers returns the catalog with the drivers' models added after its own entries;
-// a model the catalog file already lists keeps the file's entry and position.
+// withDrivers returns the catalog with the drivers' models added.
 func (c *Catalog) withDrivers(described []*driverModels) *Catalog {
 	if len(described) == 0 {
 		return c
 	}
-	out := &Catalog{Chat: slices.Clone(c.Chat), Transcription: slices.Clone(c.Transcription), Speech: slices.Clone(c.Speech)}
+	out := &Catalog{Chat: slices.Clone(c.Chat), Transcription: slices.Clone(c.Transcription), Speech: slices.Clone(c.Speech),
+		Named: slices.Clone(c.Named)}
 	for _, dm := range described {
+		for _, m := range dm.named {
+			if _, listed := c.Lookup(m.Model); !listed {
+				out.Named = append(out.Named, m)
+			}
+		}
 		for _, m := range dm.chat {
 			if _, listed := c.Lookup(m.Model); !listed {
 				out.Chat = append(out.Chat, m)

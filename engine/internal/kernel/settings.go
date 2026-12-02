@@ -50,8 +50,7 @@ type DriverSettings struct {
 	Secrets []string `toml:"secrets"`
 }
 
-// Snapshot is one reading of the settings files: the kernel's own settings, the drivers and
-// each module's section.
+// Snapshot is one reading of the settings files.
 type Snapshot struct {
 	Listen   string
 	Token    string
@@ -70,8 +69,7 @@ func (s Snapshot) Section(module string) any {
 	return s.sections[module]
 }
 
-// ReadSettings reads .env and nexalware.toml, decoding each module's section into its own type.
-// A section no module owns, or a setting no section has, is an error.
+// ReadSettings reads .env and nexalware.toml and refuses unknown settings.
 func ReadSettings(files Files, modules []Module) (Snapshot, error) {
 	fromFile := map[string]string{}
 	if f, err := os.Open(files.Env); err == nil {
@@ -113,8 +111,7 @@ func ReadSettings(files Files, modules []Module) (Snapshot, error) {
 	return snap, nil
 }
 
-// decode parses nexalware.toml in one strict pass into a document type built from the
-// kernel's sections and every module's, so errors point at the right line.
+// decode parses nexalware.toml in one strict pass.
 func decode(path string, data []byte, modules []Module) (EngineSettings, map[string]DriverSettings, map[string]any, error) {
 	fields := []reflect.StructField{
 		{Name: "Engine", Type: reflect.TypeFor[EngineSettings](), Tag: `toml:"engine"`},
@@ -156,8 +153,7 @@ func decode(path string, data []byte, modules []Module) (EngineSettings, map[str
 		doc.Elem().Field(1).Interface().(map[string]DriverSettings), targets, nil
 }
 
-// resolveDrivers validates the [drivers] tables and reads each driver's secrets. A relative
-// program path is taken from the directory of nexalware.toml, where drivers also run.
+// resolveDrivers validates the [drivers] tables and reads their secrets.
 func resolveDrivers(config string, drivers map[string]DriverSettings, getenv func(string) string, tokenEnv string) ([]driverhost.Spec, error) {
 	dir, err := filepath.Abs(filepath.Dir(config))
 	if err != nil {

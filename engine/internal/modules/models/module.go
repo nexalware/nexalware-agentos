@@ -17,8 +17,7 @@ import (
 
 const moduleName = "models"
 
-// Module is the models feature of the engine: providers, model drivers, catalog, routing,
-// voice and Ollama.
+// Module is the models feature of the engine.
 type Module struct {
 	client  *http.Client
 	service *Service
@@ -34,8 +33,7 @@ type Module struct {
 	following map[*driverhost.Driver]context.CancelFunc
 }
 
-// built is what routing is made from, kept so a driver's models can join or leave
-// routing without a reload.
+// built is what routing is made from.
 type built struct {
 	resolved  Resolved
 	catalog   *Catalog
@@ -94,8 +92,7 @@ func (m *Module) Settings() any {
 	return &Settings{}
 }
 
-// Start builds the providers, routing and Ollama supervisors from the settings, and follows
-// each model driver so its models join routing once it is ready.
+// Start builds routing from the settings and follows the model drivers.
 func (m *Module) Start(ctx context.Context, env kernel.Env) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -131,8 +128,7 @@ func (m *Module) Reload(env kernel.Env) error {
 	return nil
 }
 
-// build creates providers, a fresh health tracker and the runner. A driver's models are
-// skipped until it is ready and has described them.
+// build creates the providers, health tracker and runner.
 func (m *Module) build(env kernel.Env) (*built, error) {
 	resolved, err := env.Settings.(*Settings).Resolve(env.Getenv)
 	if err != nil {
@@ -211,8 +207,7 @@ func (m *Module) follow(ctx context.Context, d *driverhost.Driver, log *slog.Log
 	}
 }
 
-// driverChanged skips a driver's models while it is down; once it is ready, it asks for
-// its models, adds them to routing and stops skipping them.
+// driverChanged updates routing after a driver's state changed.
 func (m *Module) driverChanged(ctx context.Context, d *driverhost.Driver, log *slog.Logger) {
 	if d.Status().State != driverhost.Ready {
 		m.hold(ctx, d)
@@ -237,7 +232,7 @@ func (m *Module) driverChanged(ctx context.Context, d *driverhost.Driver, log *s
 		m.service.Swap(m.router(m.base), m.base.runner)
 	}
 	if !dm.same(old) {
-		log.Info("driver models joined routing", "chat_models", len(dm.chat),
+		log.Info("driver models joined routing", "chat_models", len(dm.chat)+len(dm.named),
 			"transcription_models", len(dm.transcription), "speech_models", len(dm.speech))
 		if len(dm.skipped) > 0 {
 			log.Warn("driver listed models that are invalid; they are ignored", "models", dm.skipped)
@@ -268,8 +263,7 @@ func buildProvider(cfg ProviderConfig, client *http.Client) Provider {
 	return WithAudio(NewOpenAI(cfg, client, cfg.MaxTokensField))
 }
 
-// superviseOllama keeps one supervisor per Ollama provider, moving unchanged ones to the
-// new health tracker and replacing those whose settings changed.
+// superviseOllama keeps one supervisor per Ollama provider.
 func (m *Module) superviseOllama(resolved Resolved, catalog *Catalog, health *Health, env kernel.Env) {
 	next := map[string]*ollamaWatch{}
 	for _, p := range resolved.Providers {

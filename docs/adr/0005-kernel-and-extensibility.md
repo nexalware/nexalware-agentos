@@ -207,7 +207,7 @@ Each phase ends with every existing test passing and nothing changed for users u
 | 1 ✅ | Kernel, Module, Env; models becomes a module; transport split out; module status | The engine behaves exactly as before, and `engine status` lists modules |
 | 2 ✅ | `buf` lint and breaking check; conformance harness, first scenarios, Python runner | The Python SDK passes. A deliberately breaking proto change fails `make check`. |
 | 3 ✅ | Driver protocol; driver host with manifest, clean environment and supervision; model drivers in routing | A test driver serves chat, falls back, crashes and is restarted, and its models are skipped meanwhile |
-| 4 | `driverkit`, `driver new`, `driver test` | A generated driver passes `driver test` unchanged |
+| 4 ✅ | `driverkit`, `driver new`, `driver test` | A generated driver passes `driver test` unchanged |
 | 5 | Public `engine` package; `nexalware-engine` built on it | An example program embeds the engine and passes the conformance suite |
 
 ### As built in Phase 3
@@ -217,8 +217,17 @@ Phase 3 follows section 3, with these details settled while building it:
 - **Drivers never outlive the engine.** The engine holds the driver's standard input open. A driver exits when it closes, which also covers an engine that is killed.
 - **Failed is final until the settings change.** A driver with another protocol version or kind is not restarted. Saving `nexalware.toml` tries it again.
 - **Restart delays reset** after a driver has run for 60 seconds, so an old crash does not slow the next restart.
-- **Models describe themselves.** `Describe` gives each model's tier, context window, image input and output limit. A model with no tier is used only when named. Entries in the catalog file win over what a driver says.
+- **Models describe themselves.** `Describe` gives each model's tier, context window, image input and output limit. A model with no tier is listed by `ListModels` but used only when named. Entries in the catalog file win over what a driver says.
 - **Status lists drivers.** `Status` gained a `drivers` field with each driver's state, version and restarts. The change only adds fields.
+
+### As built in Phase 4
+
+- **The kit's interface.** A model driver implements `Models` and `Complete`. `Stream`, `Transcribe`, `Synthesize` and `Ready` are optional interfaces it may add. Without `Stream`, a streamed request gets the whole reply as one piece.
+- **Errors never leak.** Only the kit's own errors (`Rejected`, `AuthFailed`, `NotFound`, `RateLimited`, `Unavailable`) pass their message on. Any other error becomes an outage with a fixed message, because its text may hold a key or an address.
+- **Unknown models are refused by the kit,** with `NOT_FOUND`, checked against the models the driver listed. So every driver lets the engine fall back correctly.
+- **`driver test` starts the real program** through the driver host, in the same clean environment as the engine, then runs named checks. It also starts the driver a second time to check that it exits when its input closes. Chat and voice checks call the driver's models, so testing a driver for a paid API costs a little. This is said in the command's help.
+- **Text in a stream's last message** is treated as one more piece, so a driver that sends its whole reply at the end still works.
+- **Generated drivers** use `TierNone`, so a new driver never answers `nexalware/<tier>` requests until its author chooses a tier.
 
 ## Consequences
 

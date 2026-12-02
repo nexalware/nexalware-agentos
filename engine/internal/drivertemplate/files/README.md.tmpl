@@ -1,0 +1,37 @@
+# {{.Name}}
+
+A model driver for [Nexalware AgentOS](https://github.com/nexalware/agentos). It serves one model, `{{.Name}}/echo`, which repeats your message. Replace it with calls to your own model server in `main.go`.
+
+## Build and check
+
+```bash
+go mod tidy                                       # downloads the driver kit
+go build -o {{.Name}} .
+nexalware agentos driver test -- ./{{.Name}}
+```
+
+`driver test` starts the driver the way the engine does and checks the handshake, health, models, chat, streaming and shutdown.
+
+## Use it
+
+Add it to `nexalware.toml`:
+
+```toml
+[drivers.{{.Name}}]
+kind = "model"
+command = ["./{{.Name}}"]                         # relative to nexalware.toml
+secrets = []                                      # e.g. ["ACME_API_KEY"]; the only variables it receives
+```
+
+Then call it like any model:
+
+```bash
+nexalware agentos chat -model {{.Name}}/echo "Hello"
+```
+
+## Notes
+
+- **Secrets:** the driver receives only the variables listed in `secrets`, read from the environment or `.env`. Read them with `os.Getenv`.
+- **Errors:** return `driverkit.Rejected`, `AuthFailed`, `NotFound`, `RateLimited` or `Unavailable` so the engine knows whether to fall back. Their messages are shown to callers; never put keys in them. Any other error is reported as an outage without its text.
+- **Tiers:** a model with `driverkit.TierNone` is used only when named. Give it `TierFrontier`, `TierStandard` or `TierSmall` to let `nexalware/<tier>` requests use it.
+- **Trust:** the engine runs the driver with your permissions. Anyone who installs it must trust it, so keep its dependencies few and reviewed.

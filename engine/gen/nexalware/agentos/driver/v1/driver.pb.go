@@ -234,7 +234,7 @@ func (FinishReason) EnumDescriptor() ([]byte, []int) {
 //
 // Fields:
 //
-//	protocol_versions: e.g. ["v1"]; the driver picks one it speaks.
+//	protocol_versions: e.g. ["v1"].
 type HandshakeRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolVersions []string               `protobuf:"bytes,1,rep,name=protocol_versions,json=protocolVersions,proto3" json:"protocol_versions,omitempty"`
@@ -283,10 +283,9 @@ func (x *HandshakeRequest) GetProtocolVersions() []string {
 //
 // Fields:
 //
-//	protocol_version: The version the driver chose from the request.
-//	kind: Must match the kind in the engine's manifest.
-//	name: The driver's own name, e.g. "acme-llm"; for logs.
-//	version: The driver's own version, e.g. "1.4.0"; for logs.
+//	kind: Must match nexalware.toml.
+//	name: e.g. "acme-llm".
+//	version: e.g. "1.4.0".
 type HandshakeResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolVersion string                 `protobuf:"bytes,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
@@ -396,8 +395,7 @@ func (*HealthRequest) Descriptor() ([]byte, []int) {
 //
 // Fields:
 //
-//	ready: True when calls may be sent.
-//	reason: Why it is not ready; empty when ready.
+//	reason: Empty when ready.
 type HealthResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ready         bool                   `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
@@ -491,13 +489,11 @@ func (*DescribeRequest) Descriptor() ([]byte, []int) {
 //
 // Fields:
 //
-//	name: The driver's own name for it, e.g. "large"; the engine calls it "<driver>/<name>".
-//	tier: Unspecified keeps the model out of tier aliases; it is then used only when named.
-//	context_window: Tokens of input and output the model can hold.
-//	accepts_images: True when messages may contain images.
-//	min_image_side: The smallest image width or height in pixels; 0 means any.
-//	max_output_tokens: The most tokens one reply may have; 0 means no limit beyond the context.
-//	stop_sequences_unreliable: True when stop sequences do not behave as callers expect.
+//	name: Without the "<driver>/" prefix.
+//	tier: Unspecified means used only when named.
+//	min_image_side: In pixels; 0 means any.
+//	max_output_tokens: 0 means no limit.
+//	stop_sequences_unreliable: True if stop sequences misbehave.
 type ChatModel struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	Name                    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -594,9 +590,8 @@ func (x *ChatModel) GetStopSequencesUnreliable() bool {
 //
 // Fields:
 //
-//	name: The driver's own name for it.
-//	voices: Speech models only; the first is the default.
-//	formats: Speech models only: any of "wav", "mp3", "flac" and "ogg".
+//	voices: Speech only; the first is the default.
+//	formats: Speech only: wav, mp3, flac or ogg.
 type AudioModel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -931,7 +926,7 @@ func (x *Message) GetParts() []*Part {
 //
 // Fields:
 //
-//	model: The driver's own model name, without the "<driver>/" prefix.
+//	model: Without the "<driver>/" prefix.
 //	max_tokens: Unset lets the driver choose.
 //	temperature: Unset lets the driver choose.
 type CompleteRequest struct {
@@ -1083,8 +1078,8 @@ func (x *Usage) GetCacheWriteTokens() int64 {
 //
 // Fields:
 //
-//	response_id: The upstream's id for the reply, if any; for logs.
-//	model: The upstream's exact model name, if it differs; for logs.
+//	response_id: The upstream's id, if any.
+//	model: The upstream's model name, if it differs.
 type CompleteResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -1293,7 +1288,7 @@ func (*StreamCompleteResponse_Done) isStreamCompleteResponse_Event() {}
 //
 // Fields:
 //
-//	language: An ISO 639-1 code such as "en"; empty lets the model detect it.
+//	language: e.g. "en"; empty to detect.
 type TranscribeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Model         string                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
@@ -1366,7 +1361,7 @@ func (x *TranscribeRequest) GetLanguage() string {
 //
 // Fields:
 //
-//	duration_seconds: Unset when the model does not report it.
+//	duration_seconds: Unset if not reported.
 type TranscribeResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Text            string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`

@@ -172,6 +172,33 @@ func TestModelDriverServesFallsBackAndRestarts(t *testing.T) {
 	}
 }
 
+func TestUntieredDriverModelsAreListedButNotChosenByTier(t *testing.T) {
+	client, _ := startWithDrivers(t)
+	eventually(t, "alpha to serve", func() bool {
+		_, err := chat(client, "alpha/plain", "ping")
+		return err == nil
+	})
+	list, err := client.ListModels(context.Background(), &agentosv1.ListModelsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain *agentosv1.ModelInfo
+	for _, m := range list.GetModels() {
+		if m.GetModel() == "alpha/plain" {
+			plain = m
+		}
+	}
+	if plain == nil || plain.GetTier() != "" || !plain.GetUsable() || plain.GetKind() != "chat" {
+		t.Fatalf("alpha/plain listed as %v", plain)
+	}
+	for range 5 {
+		res, err := chat(client, "nexalware/standard", "hello")
+		if err != nil || strings.HasSuffix(res.GetModel(), "/plain") {
+			t.Fatalf("tier request answered by %v, %v", res.GetModel(), err)
+		}
+	}
+}
+
 func TestStreamFromADriver(t *testing.T) {
 	client, _ := startWithDrivers(t)
 	eventually(t, "alpha to serve", func() bool {

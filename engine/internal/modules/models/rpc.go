@@ -35,6 +35,16 @@ func (s *rpc) ListModels(context.Context, *agentosv1.ListModelsRequest) (*agento
 			Usable:          router.Usable(m),
 		})
 	}
+	for _, m := range catalog.Named {
+		out = append(out, &agentosv1.ModelInfo{
+			Model:           m.Model,
+			Kind:            "chat",
+			ContextWindow:   m.ContextWindow,
+			MaxOutputTokens: m.MaxOutputTokens,
+			Inputs:          m.Inputs,
+			Usable:          router.Usable(m),
+		})
+	}
 	for _, m := range catalog.Transcription {
 		out = append(out, &agentosv1.ModelInfo{Model: m.Model, Kind: "transcription", Usable: router.CanTranscribe(m.Model)})
 	}

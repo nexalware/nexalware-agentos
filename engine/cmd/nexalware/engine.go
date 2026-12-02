@@ -110,9 +110,7 @@ func startEngine(listen string) error {
 	return fmt.Errorf("the engine did not answer within %s; see: nexalware agentos engine logs", readyTimeout)
 }
 
-// stopEngine stops the engine gracefully, forcing it only after a timeout. It
-// signals a process only after that process has answered as the engine, so a
-// stale pid file can never stop an unrelated program.
+// stopEngine stops the engine, forcing it after a timeout; it never signals an unrelated process.
 func stopEngine() error {
 	st, err := queryStatus(engineAddress())
 	if err != nil {

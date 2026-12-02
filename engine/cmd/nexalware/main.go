@@ -21,7 +21,7 @@ import (
 
 const productsText = `usage: nexalware <product> <command>
 
-  agentos   the open-source agent OS: init, engine, chat, transcribe, speak, models, ollama, conformance
+  agentos   the open-source agent OS: init, engine, chat, transcribe, speak, models, ollama, conformance, driver
 
 Run nexalware agentos help for its commands.`
 
@@ -34,7 +34,8 @@ const usageText = `usage: nexalware agentos <command>
   speak [-model m] [-voice v] [-format wav] [-o file] "text"
   models                   list catalog models and which are usable
   ollama status|install|pull   set up local models; nothing downloads unless you ask
-  conformance -- <runner>  check that an SDK behaves as every SDK must`
+  conformance -- <runner>  check that an SDK behaves as every SDK must
+  driver new|test          create a driver, or check that one follows the driver protocol`
 
 const maxMessageBytes = 64 << 20
 
@@ -76,6 +77,8 @@ func agentos(args []string) {
 		err = ollamaCommand(args[1:])
 	case "conformance":
 		err = conformanceCommand(args[1:])
+	case "driver":
+		err = driverCommand(args[1:])
 	case "help", "-h", "--help":
 		fmt.Println(usageText)
 	default:
