@@ -267,3 +267,41 @@ func TestDescribedModelsJoinTheCatalogAfterItsOwn(t *testing.T) {
 		t.Error("the file catalog was changed")
 	}
 }
+
+func TestEmbeddedEngineIsReadyOnlyOnceDriverModelsJoinRouting(t *testing.T) {
+	dir := t.TempDir()
+	driver, err := drivertest.Build(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "nexalware.toml")
+	if err := os.WriteFile(config, []byte(fmt.Sprintf("[drivers.alpha]\nkind = \"model\"\ncommand = [%q, \"alpha: \"]\n", driver)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		m := NewModule()
+		k := kernel.New(kernel.Options{
+			Files:   kernel.Files{Config: config, Env: filepath.Join(dir, ".env"), Base: map[string]string{}},
+			Modules: []kernel.Module{m},
+			Log:     slog.New(slog.DiscardHandler),
+		})
+		listener := bufconn.Listen(1 << 20)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- k.RunOn(ctx, listener) }()
+		deadline := time.Now().Add(15 * time.Second)
+		for !k.Settled() {
+			if time.Now().After(deadline) {
+				t.Fatal("never settled")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		res, err := m.Service().Chat(context.Background(), ChatInput{Model: "alpha/echo",
+			Messages: []Message{{Role: RoleUser, Parts: []Part{{Text: "now"}}}}, Fallbacks: []string{}})
+		cancel()
+		<-done
+		if err != nil || res.Completion.Text != "alpha: now" {
+			t.Fatalf("right after settling: %v, %v", res.Completion.Text, err)
+		}
+	}
+}

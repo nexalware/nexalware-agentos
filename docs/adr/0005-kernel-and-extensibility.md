@@ -208,7 +208,7 @@ Each phase ends with every existing test passing and nothing changed for users u
 | 2 ✅ | `buf` lint and breaking check; conformance harness, first scenarios, Python runner | The Python SDK passes. A deliberately breaking proto change fails `make check`. |
 | 3 ✅ | Driver protocol; driver host with manifest, clean environment and supervision; model drivers in routing | A test driver serves chat, falls back, crashes and is restarted, and its models are skipped meanwhile |
 | 4 ✅ | `driverkit`, `driver new`, `driver test` | A generated driver passes `driver test` unchanged |
-| 5 | Public `engine` package; `nexalware-engine` built on it | An example program embeds the engine and passes the conformance suite |
+| 5 ✅ | Public `engine` package; `nexalware-engine` built on it | An example program embeds the engine and passes the conformance suite |
 
 ### As built in Phase 3
 
@@ -228,6 +228,14 @@ Phase 3 follows section 3, with these details settled while building it:
 - **`driver test` starts the real program** through the driver host, in the same clean environment as the engine, then runs named checks. It also starts the driver a second time to check that it exits when its input closes. Chat and voice checks call the driver's models, so testing a driver for a paid API costs a little. This is said in the command's help.
 - **Text in a stream's last message** is treated as one more piece, so a driver that sends its whole reply at the end still works.
 - **Generated drivers** use `TierNone`, so a new driver never answers `nexalware/<tier>` requests until its author chooses a tier.
+
+### As built in Phase 5
+
+- **The package is the module root,** `github.com/nexalware/agentos/engine`, as section 5 shows.
+- **Modules are opaque.** `engine.Models()` returns a `Module` value. Programs choose built-in modules but cannot write their own yet, because the `Env` and `Registrar` types are still internal. Custom modules wait until agents and memory have tested the module API.
+- **Two ways to serve.** By default the engine serves SDKs on its socket and the program in memory. `InProcess` serves only the program, with no socket.
+- **`WaitReady`** waits until the engine serves and every driver's models have joined routing. Without it, a call made at start-up could find a driver's models still skipped.
+- **Proof.** The conformance suite starts every engine through this package, so all SDK scenarios exercise it. `examples/embedded` runs it in-process.
 
 ## Consequences
 

@@ -29,11 +29,13 @@ const stopTimeout = 10 * time.Second
 //	Version: The engine version reported by Status.
 //	Modules: The features to run, in start order.
 //	Log: Where the engine logs.
+//	Extra: Listeners served as well, e.g. an in-memory one for in-process calls.
 type Options struct {
 	Files   Files
 	Version string
 	Modules []Module
 	Log     *slog.Logger
+	Extra   []net.Listener
 }
 
 // Kernel runs modules behind the AgentOS protocol.
@@ -46,6 +48,7 @@ type Kernel struct {
 	stamps  map[string]stamp
 	started time.Time
 	drivers map[string]*driverhost.Driver
+	serving bool
 }
 
 // New creates a kernel; nothing starts until Run.
@@ -72,10 +75,12 @@ func (k *Kernel) run(ctx context.Context, listener net.Listener) error {
 	if err := k.checkDriverKinds(snap); err != nil {
 		return err
 	}
+	k.mu.Lock()
 	k.snap, k.listen, k.started = snap, snap.Listen, time.Now()
 	if listener != nil {
 		k.listen = listener.Addr().Network() + ":" + listener.Addr().String()
 	}
+	k.mu.Unlock()
 	k.mu.Lock()
 	k.syncDrivers(snap.Drivers)
 	k.mu.Unlock()
@@ -100,11 +105,11 @@ func (k *Kernel) run(ctx context.Context, listener net.Listener) error {
 			return err
 		}
 	}
-	return k.serve(ctx, server, listener)
+	return k.serve(ctx, server, append([]net.Listener{listener}, k.opts.Extra...))
 }
 
-// serve answers calls on listener until ctx ends.
-func (k *Kernel) serve(ctx context.Context, server *grpc.Server, listener net.Listener) error {
+// serve answers calls on every listener until ctx ends.
+func (k *Kernel) serve(ctx context.Context, server *grpc.Server, listeners []net.Listener) error {
 	go func() {
 		<-ctx.Done()
 		server.GracefulStop()
@@ -114,11 +119,57 @@ func (k *Kernel) serve(ctx context.Context, server *grpc.Server, listener net.Li
 		names[i] = m.Name()
 	}
 	k.opts.Log.Info("engine started", "version", k.opts.Version, "listen", k.listen, "modules", names)
-	if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-		return err
+	errs := make(chan error, len(listeners))
+	for _, l := range listeners {
+		go func() { errs <- server.Serve(l) }()
+	}
+	k.mu.Lock()
+	k.serving = true
+	k.mu.Unlock()
+	defer func() {
+		k.mu.Lock()
+		k.serving = false
+		k.mu.Unlock()
+	}()
+	var first error
+	for range listeners {
+		if err := <-errs; err != nil && !errors.Is(err, grpc.ErrServerStopped) && first == nil {
+			first = err
+			server.Stop()
+		}
+	}
+	if first != nil {
+		return first
 	}
 	k.opts.Log.Info("engine stopped")
 	return nil
+}
+
+// Settled reports whether the engine is serving, no driver is starting and every module has settled.
+func (k *Kernel) Settled() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.serving {
+		return false
+	}
+	for _, d := range k.drivers {
+		if d.Status().State == driverhost.Starting {
+			return false
+		}
+	}
+	for _, m := range k.opts.Modules {
+		if s, ok := m.(Settler); ok && !s.Settled() {
+			return false
+		}
+	}
+	return true
+}
+
+// Token returns the engine token in force, or "" before the engine has read its settings.
+func (k *Kernel) Token() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.snap.Token
 }
 
 // server builds the gRPC server with the engine token, reloads and every module's methods.

@@ -16,9 +16,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
+	"github.com/nexalware/agentos/engine"
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
 	"github.com/nexalware/agentos/engine/internal/transport"
 )
 
@@ -126,15 +125,21 @@ base_url = %q
 		base["NEXALWARE_ENGINE_TOKEN"] = spec.Token
 	}
 	logs := &syncBuffer{}
-	engine := kernel.New(kernel.Options{
-		Files:   kernel.Files{Config: config, Env: filepath.Join(dir, "missing.env"), Base: base},
-		Version: "conformance",
-		Modules: []kernel.Module{models.NewModule()},
-		Log:     slog.New(slog.NewJSONHandler(logs, nil)),
+	e, err := engine.New(engine.Options{
+		Config:      config,
+		EnvFile:     filepath.Join(dir, "missing.env"),
+		Listener:    listener,
+		Environment: base,
+		Logger:      slog.New(slog.NewJSONHandler(logs, nil)),
+		Version:     "conformance",
 	})
+	if err != nil {
+		listener.Close()
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- engine.RunOn(ctx, listener) }()
+	go func() { done <- e.Run(ctx) }()
 	stop := func() error {
 		cancel()
 		return <-done

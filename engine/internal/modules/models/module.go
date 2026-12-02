@@ -243,6 +243,24 @@ func (m *Module) driverChanged(ctx context.Context, d *driverhost.Driver, log *s
 	}
 }
 
+// Settled reports whether every ready driver's models have joined routing.
+func (m *Module) Settled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.base == nil {
+		return false
+	}
+	for _, d := range m.base.drivers {
+		if d.Status().State != driverhost.Ready {
+			continue
+		}
+		if dm := m.described[d.Name()]; dm == nil || dm.driver != d {
+			return false
+		}
+	}
+	return true
+}
+
 // hold skips a driver's models on the routing in force.
 func (m *Module) hold(ctx context.Context, d *driverhost.Driver) {
 	m.mu.Lock()

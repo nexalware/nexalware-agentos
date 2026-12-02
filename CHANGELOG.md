@@ -15,3 +15,5 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `Status` reports each driver's state, version and restarts; `nexalware agentos engine status` shows them.
 - Go driver kit `driverkit`: a model driver is one type with `Models` and `Complete`; the kit does the handshake, health, serving, shutdown and error mapping.
 - `nexalware agentos driver new` creates a working driver project; `nexalware agentos driver test` starts a driver as the engine would and checks it against the driver protocol.
+- Public Go package `github.com/nexalware/agentos/engine`: embed the engine with `engine.New`, `Run`, `WaitReady` and an in-process `Client`. `nexalware-engine` and the conformance suite now use it.
+- Driver models without a tier are listed by `ListModels`.

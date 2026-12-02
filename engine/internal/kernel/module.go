@@ -25,6 +25,11 @@ type StatusFiller interface {
 	FillStatus(res *agentosv1.StatusResponse)
 }
 
+// Settler is a module that may still be applying a change, such as a driver's models joining routing.
+type Settler interface {
+	Settled() bool
+}
+
 // DriverUser is a module that serves drivers of some kinds, as models serves "model" drivers.
 type DriverUser interface {
 	DriverKinds() []string

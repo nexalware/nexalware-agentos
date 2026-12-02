@@ -131,6 +131,24 @@ How the models module behaves:
 - **Usage:** one JSON log line per provider attempt (`"msg":"usage"`), failed and cancelled ones included, never with message content, text or audio. `operation` is `chat`, `transcription` (with `audio_seconds`) or `speech` (with `voice` and `input_characters`).
 - **Errors:** gRPC statuses carrying `google.rpc.ErrorInfo` with the error code (e.g. `upstream_rate_limited`) and domain `nexalware.com`.
 
+## Embedding the engine in Go
+
+A Go program can run the engine inside itself instead of starting `nexalware-engine`:
+
+```go
+e, err := engine.New(engine.Options{InProcess: true, Modules: []engine.Module{engine.Models()}})
+go e.Run(ctx)
+e.WaitReady(ctx)
+res, err := e.Client().Chat(ctx, req)
+```
+
+- `engine.New` reads the same `nexalware.toml` and `.env`. Every option has a default.
+- `InProcess: true` opens no socket, so only this program can call it. Without it, the engine also serves SDKs on its usual socket.
+- `Client()` calls the engine in memory, sending the engine token when one is set.
+- `WaitReady` waits until the engine is serving and every driver's models have joined routing.
+
+`examples/embedded` is a complete program. `nexalware-engine` itself is built on this package, and the SDK conformance suite runs against it.
+
 ## SDK conformance
 
 Every SDK must behave the same way, so one suite checks them all. It starts a real engine wired to fake providers for each scenario, so it is offline and free:
@@ -148,7 +166,9 @@ The engine is a small kernel running modules ([ADR 0005](../docs/adr/0005-kernel
 
 | Path | Role |
 |---|---|
-| `cmd/nexalware-engine` | The engine program: flags, then the kernel with its modules |
+| `engine.go` | The public `engine` package: embed the engine in a Go program |
+| `cmd/nexalware-engine` | The engine program: flags, then `engine.New` and `Run` |
+| `examples/embedded` | A program that embeds the engine and asks it one question |
 | `cmd/nexalware` | Command-line client: `init`, `engine`, `chat`, `transcribe`, `speak`, `models`, `ollama`, `conformance`, `driver` |
 | `internal/kernel` | Starts drivers, then modules in order, and stops them in reverse; settings, the `[drivers]` manifest and hot reload; assembles the protocol from module methods; `Hello` and `Status` |
 | `internal/modules/models` | The models module: providers, model drivers, catalog, images and audio, health, router, runner, Ollama supervisor, its `[models]` settings and protocol methods |

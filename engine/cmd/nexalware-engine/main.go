@@ -1,5 +1,4 @@
-// Command nexalware-engine runs the Nexalware AgentOS engine: it serves the AgentOS
-// protocol on a Unix socket or TCP address with the models module.
+// Command nexalware-engine runs the Nexalware AgentOS engine as its own program.
 package main
 
 import (
@@ -8,11 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine"
 )
 
 // version is set at release time with -ldflags.
@@ -27,25 +24,12 @@ func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	engine := kernel.New(kernel.Options{
-		Files:   kernel.Files{Config: *configPath, Env: *envFile, Listen: *listen, Base: environment()},
-		Version: version,
-		Modules: []kernel.Module{models.NewModule()},
-		Log:     log,
-	})
-	if err := engine.Run(ctx); err != nil {
+	e, err := engine.New(engine.Options{Config: *configPath, EnvFile: *envFile, Listen: *listen, Logger: log, Version: version})
+	if err == nil {
+		err = e.Run(ctx)
+	}
+	if err != nil {
 		log.Error("engine stopped", "error", err.Error())
 		os.Exit(1)
 	}
-}
-
-// environment returns the process environment as a map.
-func environment() map[string]string {
-	env := map[string]string{}
-	for _, entry := range os.Environ() {
-		if name, value, ok := strings.Cut(entry, "="); ok {
-			env[name] = value
-		}
-	}
-	return env
 }
