@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from types import TracebackType
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from nexalware_agentos._engine import Engine, StreamCall, default_engine, events
 from nexalware_agentos._proto import engine_pb2 as pb
@@ -21,6 +23,55 @@ _FINISH = {
 }
 
 
+IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Image:
+    """An image to send with a message.
+
+    Attributes:
+        data: The image file's bytes, at most 5 MiB.
+        media_type: ``image/png``, ``image/jpeg``, ``image/gif`` or ``image/webp``.
+    """
+
+    data: bytes
+    media_type: str
+
+    @classmethod
+    def open(cls, path: str | os.PathLike[str]) -> Image:
+        """Read an image file; its type comes from the extension."""
+        source = Path(path)
+        media_type = IMAGE_TYPES.get(source.suffix.lower())
+        if media_type is None:
+            raise ValueError(
+                f"unknown image type {source.suffix!r}; known: {', '.join(IMAGE_TYPES)}"
+            )
+        return cls(source.read_bytes(), media_type)
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> Image:
+        """Wrap image bytes, reading the type from the bytes themselves."""
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return cls(data, "image/png")
+        if data.startswith(b"\xff\xd8\xff"):
+            return cls(data, "image/jpeg")
+        if data[:6] in (b"GIF87a", b"GIF89a"):
+            return cls(data, "image/gif")
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return cls(data, "image/webp")
+        raise ValueError("not a PNG, JPEG, GIF or WebP image")
+
+
+ImageInput: TypeAlias = "Image | bytes | str | os.PathLike[str]"
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     """One message of a conversation.
@@ -28,10 +79,29 @@ class Message:
     Attributes:
         role: ``system``, ``user`` or ``assistant``.
         text: The message text.
+        images: Images for a user message: file paths, bytes or ``Image``; any number.
     """
 
     role: Role
     text: str
+    images: Sequence[ImageInput] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True, slots=True)
+class Labels:
+    """Who and what a call is for, written to the engine's usage records.
+
+    Attributes:
+        user: Your end user, e.g. a customer id.
+        thread: A conversation id.
+        agent: The agent making the call.
+        run: One run of an agent or workflow.
+    """
+
+    user: str = ""
+    thread: str = ""
+    agent: str = ""
+    run: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +127,7 @@ class Reply:
         fallback: The first choice failed and another model answered.
         downgraded: A lower tier answered (only with ``allow_downgrade``).
         id: The engine's id for this call.
+        served_model: The exact model the provider ran, e.g. a dated version; may be empty.
     """
 
     text: str
@@ -67,6 +138,7 @@ class Reply:
     fallback: bool
     downgraded: bool
     id: str
+    served_model: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +173,7 @@ def chat(
     stop: Sequence[str] = (),
     fallback_models: Sequence[str] | None = None,
     allow_downgrade: bool = False,
+    labels: Labels | None = None,
     timeout: float | None = None,
     engine: Engine | None = None,
 ) -> Reply:
@@ -110,13 +183,14 @@ def chat(
         model: ``<provider>/<model>`` or a tier: ``nexalware/frontier``,
             ``nexalware/standard`` or ``nexalware/small``.
         prompt: A user message, or the whole conversation so any model that takes
-            over on fallback sees the same history.
+            over on fallback sees the same history. Messages may carry images.
         system: Instructions placed before the conversation.
         max_tokens: Upper bound on reply tokens.
         temperature: Sampling temperature.
         stop: Up to 4 stop sequences.
         fallback_models: Replace the configured fallbacks; empty turns fallback off.
         allow_downgrade: Let a lower tier answer when the requested tier cannot.
+        labels: Who and what the call is for, for usage records.
         timeout: Seconds for the whole call, fallbacks included.
         engine: A specific engine; the local one by default.
 
@@ -124,7 +198,15 @@ def chat(
         NexalwareError: The engine's ``code`` says why, e.g. ``no_model_available``.
     """
     request = _request(
-        model, prompt, system, max_tokens, temperature, stop, fallback_models, allow_downgrade
+        model,
+        prompt,
+        system,
+        max_tokens,
+        temperature,
+        stop,
+        fallback_models,
+        allow_downgrade,
+        labels,
     )
     response = (engine or default_engine()).call("Chat", request, pb.ChatResponse, timeout)
     return Reply(
@@ -136,6 +218,7 @@ def chat(
         fallback=response.fallback,
         downgraded=response.downgraded,
         id=response.id,
+        served_model=response.served_model,
     )
 
 
@@ -143,7 +226,7 @@ class Stream:
     """A streamed reply: iterate it for text as it is written.
 
     After the first piece of text, ``model`` and ``provider`` name who answers; after
-    the last, ``usage`` and ``finish_reason`` are set. Closing it, or leaving a
+    the last, ``usage``, ``finish_reason`` and ``served_model`` are set. Closing it, or leaving a
     ``with`` block, cancels the call and stops billing at the provider.
     """
 
@@ -157,6 +240,7 @@ class Stream:
         self.downgraded = False
         self.finish_reason: str | None = None
         self.usage: Usage | None = None
+        self.served_model = ""
         self.text = ""
 
     def __iter__(self) -> Iterator[str]:
@@ -173,6 +257,7 @@ class Stream:
             elif kind == "completed":
                 self.finish_reason = _FINISH.get(event.completed.finish_reason, "other")
                 self.usage = _usage(event.completed.usage)
+                self.served_model = event.completed.served_model
 
     def close(self) -> None:
         """Cancel the call if it is still running."""
@@ -200,6 +285,7 @@ def stream(
     stop: Sequence[str] = (),
     fallback_models: Sequence[str] | None = None,
     allow_downgrade: bool = False,
+    labels: Labels | None = None,
     timeout: float | None = None,
     engine: Engine | None = None,
 ) -> Stream:
@@ -208,7 +294,15 @@ def stream(
     Takes the same arguments as :func:`chat`.
     """
     request = _request(
-        model, prompt, system, max_tokens, temperature, stop, fallback_models, allow_downgrade
+        model,
+        prompt,
+        system,
+        max_tokens,
+        temperature,
+        stop,
+        fallback_models,
+        allow_downgrade,
+        labels,
     )
     return Stream((engine or default_engine()).stream("StreamChat", request, pb.ChatEvent, timeout))
 
@@ -243,6 +337,7 @@ def _request(
     stop: Sequence[str],
     fallback_models: Sequence[str] | None,
     allow_downgrade: bool,
+    labels: Labels | None = None,
 ) -> pb.ChatRequest:
     """Build the protocol request."""
     conversation = [Message("user", prompt)] if isinstance(prompt, str) else list(prompt)
@@ -250,13 +345,12 @@ def _request(
         conversation.insert(0, Message("system", system))
     request = pb.ChatRequest(
         model=model,
-        messages=[
-            pb.Message(role=_ROLES[m.role], content=[pb.ContentPart(text=m.text)])
-            for m in conversation
-        ],
+        messages=[_message(m) for m in conversation],
         stop=list(stop),
         allow_downgrade=allow_downgrade,
     )
+    if labels is not None:
+        request.labels.CopyFrom(_labels(labels))
     if max_tokens is not None:
         request.max_tokens = max_tokens
     if temperature is not None:
@@ -274,3 +368,30 @@ def _usage(usage: pb.Usage) -> Usage:
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
     )
+
+
+def _image(image: ImageInput) -> Image:
+    """Turn a path, bytes or Image into an Image."""
+    if isinstance(image, Image):
+        return image
+    if isinstance(image, bytes):
+        return Image.from_bytes(image)
+    return Image.open(image)
+
+
+def _message(m: Message) -> pb.Message:
+    """Convert one message, images first and then its text."""
+    if isinstance(m.images, (str, bytes, os.PathLike, Image)):
+        raise TypeError('images must be a list, e.g. images=["photo.jpg"]')
+    content = [
+        pb.ContentPart(image=pb.Image(media_type=i.media_type, data=i.data))
+        for i in map(_image, m.images)
+    ]
+    if m.text or not content:
+        content.append(pb.ContentPart(text=m.text))
+    return pb.Message(role=_ROLES[m.role], content=content)
+
+
+def _labels(labels: Labels) -> pb.CallLabels:
+    """Convert call labels."""
+    return pb.CallLabels(user=labels.user, thread=labels.thread, agent=labels.agent, run=labels.run)

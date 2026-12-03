@@ -19,12 +19,13 @@ pip install nexalware-agentos
 nexalware agentos init
 ```
 
-`nexalware agentos init` does three things:
-- creates `.env` with every supported provider (fill in one key; the rest are optional)
-- adds `.env` and `.nexalware/` to `.gitignore`
+`nexalware agentos init` sets up your project:
+- creates `.env` for your keys, with every supported provider listed (fill in one; the rest are optional)
+- creates `nexalware.toml` with every engine setting (timeouts, fallback models, providers, drivers) at its default, ready to change
+- adds `.env` and `.nexalware/` to `.gitignore`, so keys and engine files are never committed
 - starts the engine in the background
 
-Keys you add later are picked up on the next call, with no restart.
+Keys and settings you change later are picked up on the next call, with no restart. `.env` holds secrets and stays private; `nexalware.toml` holds no secrets, so commit it and your team shares the same behaviour.
 
 ## Use
 
@@ -53,6 +54,23 @@ history = [
 print(models.chat("nexalware/small", history, system="Be brief.").text)
 ```
 
+### Images
+
+Add images to a user message: file paths, bytes or `Image` objects, as many as the model accepts. Requests with images go only to models that can read them.
+
+```python
+from nexalware_agentos import Message, models
+
+reply = models.chat("nexalware/standard", [
+    Message("user", "Which plant looks healthier?", images=["plant-a.jpg", "plant-b.jpg"]),
+])
+print(reply.text)
+```
+
+PNG, JPEG, GIF and WebP up to 5 MiB each. The type comes from the file extension, or from the bytes themselves.
+
+### Voice
+
 Voice works the same way: the best available model, with fallback.
 
 ```python
@@ -75,6 +93,18 @@ nexalware agentos ollama pull        # downloads the catalog's local models, wit
 nexalware agentos ollama status      # what is installed
 ```
 
+### Usage labels
+
+Every call writes a usage record to the engine log: model, tokens, duration and outcome, never the content. Label calls to see later who and what they were for:
+
+```python
+from nexalware_agentos import Labels, models
+
+models.chat("nexalware/small", "Hi", labels=Labels(user="customer-42", agent="support"))
+```
+
+`chat`, `stream`, `transcribe` and `speak` all take `labels`. Replies also carry `served_model`, the exact model version the provider ran.
+
 Errors raise `NexalwareError`. Its `code` is stable, so you can branch on it (for example `upstream_rate_limited` or `model_not_found`).
 
 ## Engine
@@ -86,6 +116,15 @@ Errors raise `NexalwareError`. Its `code` is stable, so you can branch on it (fo
 | `nexalware agentos engine restart` | Restart after a crash |
 | `nexalware agentos engine stop` | Stop it |
 | `nexalware agentos models` | Catalog models and which ones you can use |
+
+From code, `status()` reports the same: the engine's version, configured providers, and each module's and driver's state.
+
+```python
+from nexalware_agentos import status
+
+report = status()
+print(report.providers, [(d.name, d.state) for d in report.drivers])
+```
 
 If the engine isn't running, the first call starts it. To use an engine on another host, set `NEXALWARE_ENGINE_ADDRESS` (for example `tcp:10.0.0.5:7233`) and `NEXALWARE_ENGINE_TOKEN`.
 

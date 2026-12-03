@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from conftest import SPEECH_BYTES, FakeOpenAI
 
-from nexalware_agentos import Engine, NexalwareError, audio, models
+from nexalware_agentos import Engine, Labels, NexalwareError, audio, models
 
 
 def test_transcribe_reads_type_from_extension(engine: Engine, tmp_path: Path) -> None:
@@ -63,3 +64,19 @@ def test_list_models_includes_audio_models(engine: Engine) -> None:
     kinds = {m.kind for m in models.list_models(engine=engine)}
 
     assert {"chat", "transcription", "speech"} <= kinds
+
+
+def test_voice_calls_carry_labels(engine: Engine) -> None:
+    labels = Labels(user="caller-9")
+
+    heard = audio.transcribe(
+        b"OggS-x", media_type="audio/ogg", model="fake/whisper", labels=labels, engine=engine
+    )
+    spoken = audio.speak("Hi", model="fake/tts", voice="alloy", labels=labels, engine=engine)
+
+    log = Path(".nexalware/engine.log").read_text().splitlines()
+    for call_id in (heard.id, spoken.id):
+        record = next(
+            json.loads(line) for line in log if call_id in line and '"msg":"usage"' in line
+        )
+        assert record["user"] == "caller-9"

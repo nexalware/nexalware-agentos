@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from conftest import FakeOpenAI
 
-from nexalware_agentos import Engine, Message, NexalwareError, models
+from nexalware_agentos import Engine, Image, Labels, Message, NexalwareError, models, status
 
 
 def test_first_call_starts_the_engine(engine: Engine) -> None:
@@ -76,3 +77,87 @@ def test_explicit_address_is_never_started() -> None:
         models.list_models(engine=remote)
 
     assert raised.value.code == "engine_unavailable"
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (64).to_bytes(4, "big") * 2 + bytes(5)
+JPEG = b"\xff\xd8\xff\xc0\x00\x11\x08" + (48).to_bytes(2, "big") * 2 + bytes(10)
+
+
+def test_images_go_first_in_the_order_given(engine: Engine, tmp_path: Path) -> None:
+    photo = tmp_path / "photo.JPG"
+    photo.write_bytes(JPEG)
+
+    models.chat(
+        "fake/echo", [Message("user", "Compare these.", images=[PNG, photo])], engine=engine
+    )
+
+    content = FakeOpenAI.last_body["messages"][0]["content"]  # type: ignore[index]
+    assert [part["type"] for part in content] == ["image_url", "image_url", "text"]
+    assert content[0]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert content[2]["text"] == "Compare these."
+
+
+def test_image_without_text_is_allowed(engine: Engine) -> None:
+    models.chat("fake/echo", [Message("user", "", images=[Image(PNG, "image/png")])], engine=engine)
+
+    content = FakeOpenAI.last_body["messages"][0]["content"]  # type: ignore[index]
+    assert [part["type"] for part in content] == ["image_url"]
+
+
+def test_engine_refuses_bytes_that_are_not_the_named_type(engine: Engine) -> None:
+    with pytest.raises(NexalwareError) as raised:
+        models.chat(
+            "fake/echo", [Message("user", "Hi", images=[Image(JPEG, "image/png")])], engine=engine
+        )
+
+    assert raised.value.code == "invalid_request"
+
+
+def test_image_mistakes_fail_before_any_call(tmp_path: Path) -> None:
+    notes = tmp_path / "notes.txt"
+    notes.write_text("hi")
+
+    with pytest.raises(ValueError, match="unknown image type"):
+        models.chat("fake/echo", [Message("user", "Hi", images=[notes])])
+    with pytest.raises(ValueError, match="not a PNG"):
+        models.chat("fake/echo", [Message("user", "Hi", images=[b"hello"])])
+    with pytest.raises(TypeError, match="must be a list"):
+        models.chat("fake/echo", [Message("user", "Hi", images="photo.jpg")])
+
+
+def test_reply_names_the_served_model(engine: Engine) -> None:
+    reply = models.chat("fake/echo", "Hi", engine=engine)
+
+    assert reply.served_model == "echo-2026"
+
+
+def test_labels_reach_the_usage_record(engine: Engine) -> None:
+    labels = Labels(user="customer-42", thread="t-7", agent="support", run="r-1")
+
+    reply = models.chat("fake/echo", "Hi", labels=labels, engine=engine)
+
+    records = [
+        json.loads(line)
+        for line in Path(".nexalware/engine.log").read_text().splitlines()
+        if reply.id in line and '"msg":"usage"' in line
+    ]
+    assert records, "no usage record for the call"
+    record = records[-1]
+    assert (record["user"], record["thread"], record["agent"], record["run"]) == (
+        "customer-42",
+        "t-7",
+        "support",
+        "r-1",
+    )
+    assert "Hi" not in json.dumps(record)
+
+
+def test_status_reports_providers_and_modules(engine: Engine) -> None:
+    report = status(engine=engine)
+
+    assert "fake" in report.providers
+    assert report.pid > 0
+    assert [m.name for m in report.modules] == ["models"]
+    assert report.modules[0].state == "ready"
+    assert report.drivers == ()

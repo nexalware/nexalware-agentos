@@ -27,7 +27,7 @@ Run nexalware agentos help for its commands.`
 
 const usageText = `usage: nexalware agentos <command>
 
-  init                     create .env, protect it in .gitignore, start the engine
+  init                     create .env and nexalware.toml, protect .env in .gitignore, start the engine
   engine start|stop|restart|status|logs
   chat [-model m] [-stream] [-system text] "prompt"
   transcribe [-model m] [-language en] <audio file>

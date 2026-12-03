@@ -8,6 +8,7 @@ from pathlib import Path
 
 from nexalware_agentos._engine import Engine, default_engine
 from nexalware_agentos._proto import engine_pb2 as pb
+from nexalware_agentos.models import Labels, _labels
 
 MEDIA_TYPES = {
     ".wav": "audio/wav",
@@ -79,6 +80,7 @@ def transcribe(
     media_type: str | None = None,
     model: str = "nexalware/transcribe",
     language: str | None = None,
+    labels: Labels | None = None,
     timeout: float | None = None,
     engine: Engine | None = None,
 ) -> Transcript:
@@ -89,6 +91,7 @@ def transcribe(
         media_type: e.g. ``audio/ogg``; read from the file extension when omitted.
         model: A speech-to-text model, or ``nexalware/transcribe`` for the best available.
         language: Two-letter ISO 639-1 code, e.g. ``en``; omit to detect it.
+        labels: Who and what the call is for, for usage records.
         timeout: Seconds for the whole call, fallbacks included.
         engine: A specific engine; the local one by default.
 
@@ -107,6 +110,8 @@ def transcribe(
     request = pb.TranscribeRequest(
         model=model, audio=data, media_type=media_type, language=language or ""
     )
+    if labels is not None:
+        request.labels.CopyFrom(_labels(labels))
     response = (engine or default_engine()).call(
         "Transcribe", request, pb.TranscribeResponse, timeout
     )
@@ -129,6 +134,7 @@ def speak(
     voice: str | None = None,
     format: str = "wav",
     model: str = "nexalware/speech",
+    labels: Labels | None = None,
     timeout: float | None = None,
     engine: Engine | None = None,
 ) -> Speech:
@@ -141,6 +147,7 @@ def speak(
         voice: A voice of the model; omit for each model's default voice.
         format: ``wav``, ``mp3``, ``flac`` or ``ogg``.
         model: A text-to-speech model, or ``nexalware/speech`` for the best available.
+        labels: Who and what the call is for, for usage records.
         timeout: Seconds for the whole call, fallbacks included.
         engine: A specific engine; the local one by default.
 
@@ -148,6 +155,8 @@ def speak(
         NexalwareError: The engine's ``code`` says why, e.g. ``invalid_request``.
     """
     request = pb.SpeakRequest(model=model, text=text, voice=voice or "", format=format)
+    if labels is not None:
+        request.labels.CopyFrom(_labels(labels))
     response = (engine or default_engine()).call("Speak", request, pb.SpeakResponse, timeout)
     return Speech(
         audio=response.audio,
