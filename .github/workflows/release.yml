@@ -1,0 +1,117 @@
+name: Release Python SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdks/python/**"
+      - "engine/**"
+      - "proto/**"
+      - ".github/workflows/release.yml"
+  pull_request:
+    paths:
+      - "sdks/python/**"
+      - "engine/**"
+      - "proto/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-python-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Is this version new?
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: check
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
+          status=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/nexalware-agentos/$version/json")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$status" = "404" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "nexalware-agentos $version is not on PyPI yet; it will be published."
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "nexalware-agentos $version is already on PyPI (HTTP $status); raise the version in sdks/python/pyproject.toml to publish."
+          fi
+
+  build:
+    name: Build wheels
+    needs: version
+    if: needs.version.outputs.publish == 'true' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make venv PYTHON=python
+      - run: make check
+      - run: make wheels
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels
+          path: sdks/python/dist/*.whl
+          if-no-files-found: error
+
+  try:
+    name: Install and run (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels
+          path: dist
+      - shell: bash
+        run: |
+          python -m pip install --find-links dist nexalware-agentos
+          python -I sdks/python/scripts/smoke_test.py
+
+  publish:
+    name: Publish to PyPI
+    needs: [version, try]
+    if: github.event_name != 'pull_request' && needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/nexalware-agentos/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

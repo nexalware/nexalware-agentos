@@ -31,7 +31,9 @@ dev = ["pytest>=8", "mypy>=1.15", "ruff>=0.11", "types-protobuf", "grpc-stubs"]
 nexalware = "nexalware_agentos._cli:main"
 
 [project.urls]
-Homepage = "https://nexalware.com/agentos"
+Homepage = "https://github.com/nexalware/agentos"
+Documentation = "https://github.com/nexalware/agentos/tree/main/sdks/python#readme"
+Issues = "https://github.com/nexalware/agentos/issues"
 Source = "https://github.com/nexalware/agentos"
 
 [tool.hatch.build.targets.wheel]
