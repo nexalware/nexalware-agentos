@@ -1,6 +1,6 @@
 module github.com/nexalware/agentos/engine/tools
 
-go 1.27.1
+go 1.27.4
 
 tool github.com/bufbuild/buf/cmd/buf
 

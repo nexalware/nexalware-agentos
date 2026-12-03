@@ -17,6 +17,9 @@ import (
 
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
 	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/agentos/engine/internal/modules/actions"
+	"github.com/nexalware/agentos/engine/internal/modules/agents"
+	"github.com/nexalware/agentos/engine/internal/modules/memory"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
 	"github.com/nexalware/agentos/engine/internal/transport"
 )
@@ -24,13 +27,24 @@ import (
 const inProcessBuffer = 1 << 20
 
 // Module is a feature the engine runs, such as models.
+//
+// Fields:
+//
+//	agents: Set by Agents; the agents module is built on the models module given before it.
 type Module struct {
 	module kernel.Module
+	agents bool
 }
 
 // Models returns the models module: providers, drivers, routing, fallback and voice.
 func Models() Module {
 	return Module{module: models.NewModule()}
+}
+
+// Agents returns the agents module, agents that call tools in a loop, with the memory module that keeps
+// their threads and the action log that records their sensitive actions. It needs Models before it.
+func Agents() Module {
+	return Module{agents: true}
 }
 
 // Options configure an engine; every field is optional.
@@ -43,7 +57,7 @@ func Models() Module {
 //	Listener: Serve SDKs on this listener instead of Listen.
 //	InProcess: Serve only Client, with no socket.
 //	Environment: Variables that win over EnvFile; nil uses the process environment.
-//	Modules: The features to run, in start order; nil runs Models.
+//	Modules: The features to run, in start order; nil runs Models and Agents.
 //	Logger: Where the engine logs; nil writes JSON to standard error.
 //	Version: The version Status reports; default "dev".
 type Options struct {
@@ -77,11 +91,24 @@ func New(opts Options) (*Engine, error) {
 	}
 	modules := opts.Modules
 	if modules == nil {
-		modules = []Module{Models()}
+		modules = []Module{Models(), Agents()}
 	}
 	seen := map[kernel.Module]bool{}
 	list := make([]kernel.Module, 0, len(modules))
+	var modelsModule *models.Module
 	for _, m := range modules {
+		if m.agents {
+			if modelsModule == nil {
+				return nil, errors.New("engine: Agents needs Models before it in Modules")
+			}
+			mem, log := memory.NewModule(), actions.NewModule()
+			seen[mem], seen[log] = true, true
+			list = append(list, mem, log)
+			m.module = agents.NewModule(modelsModule, mem, log)
+		}
+		if mm, ok := m.module.(*models.Module); ok {
+			modelsModule = mm
+		}
 		if m.module == nil {
 			return nil, errors.New("engine: a Module must come from a constructor such as engine.Models()")
 		}

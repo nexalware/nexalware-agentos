@@ -20,6 +20,11 @@ const (
 	CodeUpstreamNotFound Code = "upstream_model_not_found"
 	CodeRejected         Code = "upstream_rejected"
 	CodeBadResponse      Code = "upstream_bad_response"
+	CodeLimitExceeded    Code = "limit_exceeded"
+	CodeBusy             Code = "engine_busy"
+	CodeMemoryDown       Code = "memory_unavailable"
+	CodeMemoryOff        Code = "memory_off"
+	CodeActionsDown      Code = "actions_unavailable"
 )
 
 // Error is a failure the caller can act on.
@@ -30,6 +35,7 @@ type Error struct {
 	Retryable    bool
 	TripsCircuit bool
 	RetryAfter   time.Duration
+	NotOffered   bool
 	Err          error
 }
 

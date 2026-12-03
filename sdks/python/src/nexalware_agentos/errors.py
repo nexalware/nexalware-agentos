@@ -44,6 +44,13 @@ def from_rpc(error: grpc.RpcError) -> NexalwareError:
             "engine_unavailable",
             status,
         )
+    if code is None and status == "UNIMPLEMENTED":
+        return NexalwareError(
+            "the running engine is older than this SDK and cannot do this yet; "
+            "restart it with: nexalware agentos engine restart",
+            "engine_outdated",
+            status,
+        )
     return NexalwareError(message, code or "engine_error", status, retry_after)
 
 

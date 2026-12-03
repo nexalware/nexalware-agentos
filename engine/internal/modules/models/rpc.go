@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc"
@@ -59,7 +60,21 @@ func (s *rpc) ListModels(context.Context, *agentosv1.ListModelsRequest) (*agento
 			Usable:  router.CanSpeak(m.Model),
 		})
 	}
-	return &agentosv1.ListModelsResponse{Models: out}, nil
+	named := router.NamedVoices()
+	names := make([]string, 0, len(named))
+	for name := range named {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	res := &agentosv1.ListModelsResponse{Models: out}
+	for _, name := range names {
+		nv := &agentosv1.NamedVoice{Name: name}
+		for _, c := range named[name] {
+			nv.Voices = append(nv.Voices, &agentosv1.VoiceChoice{Model: c.Model, Voice: c.Voice})
+		}
+		res.NamedVoices = append(res.NamedVoices, nv)
+	}
+	return res, nil
 }
 
 // Transcribe turns a recording into text.
@@ -95,6 +110,13 @@ func (s *rpc) Speak(ctx context.Context, req *agentosv1.SpeakRequest) (*agentosv
 		Text:   req.GetText(),
 		Voice:  req.GetVoice(),
 		Voices: req.GetVoices(),
+		Choices: func() []VoiceChoice {
+			var out []VoiceChoice
+			for _, c := range req.GetChoices() {
+				out = append(out, VoiceChoice{Model: c.GetModel(), Voice: c.GetVoice()})
+			}
+			return out
+		}(),
 		Format: req.GetFormat(),
 		Labels: protoLabels(req.GetLabels()),
 	})
@@ -289,6 +311,11 @@ var grpcCodes = map[Code]codes.Code{
 	CodeUpstreamNotFound: codes.NotFound,
 	CodeRejected:         codes.InvalidArgument,
 	CodeBadResponse:      codes.Unavailable,
+	CodeLimitExceeded:    codes.ResourceExhausted,
+	CodeBusy:             codes.ResourceExhausted,
+	CodeMemoryDown:       codes.Unavailable,
+	CodeMemoryOff:        codes.FailedPrecondition,
+	CodeActionsDown:      codes.Unavailable,
 }
 
 // toStatus maps an error to a gRPC status with the Nexalware AgentOS code in ErrorInfo.

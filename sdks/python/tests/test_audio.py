@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from conftest import SPEECH_BYTES, FakeOpenAI
 
-from nexalware_agentos import Engine, Labels, NexalwareError, audio, models
+from nexalware_agentos import Engine, Labels, NexalwareError, Voice, audio, models
+from nexalware_agentos._engine import _outdated
 
 
 def test_transcribe_reads_type_from_extension(engine: Engine, tmp_path: Path) -> None:
@@ -99,3 +100,38 @@ def test_rate_limit_says_how_long_to_wait(engine: Engine) -> None:
         assert raised.value.code == "upstream_rate_limited"
         assert raised.value.retry_after is not None and 20 < raised.value.retry_after <= 30
         assert "try again in" in str(raised.value)
+
+
+def test_list_voices_names_each_model_and_its_default(engine: Engine) -> None:
+    voices = audio.list_voices(engine=engine)
+
+    diana = next(v for v in voices if v.name == "diana")
+    assert diana.model == "groq/canopylabs/orpheus-v1-english"
+    assert (diana.provider, diana.usable, diana.default) == ("groq", False, False)
+    assert next(v for v in voices if v.model == diana.model).default
+    assert audio.list_voices(usable_only=True, engine=engine) == []
+
+
+def test_a_voice_pinned_to_a_model_is_sent_to_that_model(engine: Engine) -> None:
+    pinned = Voice(name="shimmer", model="fake/tts-hd")
+
+    spoken = audio.preview(pinned, engine=engine)
+
+    assert (spoken.model, spoken.voice) == ("fake/tts-hd", "shimmer")
+    assert FakeOpenAI.last_body["voice"] == "shimmer"
+    assert FakeOpenAI.last_body["model"] == "tts-hd"
+
+
+def test_old_engine_releases_are_detected() -> None:
+    assert _outdated("0.1.0a2", "0.1.0a3")
+    assert not _outdated("0.1.0a3", "0.1.0a3")
+    assert not _outdated("0.1.0-dev", "0.1.0a3")
+    assert not _outdated("", "0.1.0a3")
+
+
+def test_voices_named_in_settings_are_listed_and_spoken(engine: Engine) -> None:
+    named = audio.named_voices(engine=engine)
+
+    assert [(v.name, v.model) for v in named["host"]] == [("shimmer", "fake/tts-hd"), ("nova", "")]
+    spoken = audio.speak("Hi", voice="host", engine=engine)
+    assert (spoken.model, spoken.voice) == ("fake/tts-hd", "shimmer")

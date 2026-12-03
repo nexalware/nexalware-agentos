@@ -132,7 +132,9 @@ func statusError(provider string, status int, retryAfter time.Duration) *Error {
 	case status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden:
 		return providerError(CodeAuthFailed, provider, "provider rejected the credential", 0, nil)
 	case status == http.StatusNotFound:
-		return providerError(CodeUpstreamNotFound, provider, "provider does not offer this model", 0, nil)
+		e := providerError(CodeUpstreamNotFound, provider, notOfferedMessage, 0, nil)
+		e.NotOffered = true
+		return e
 	case status == http.StatusRequestTimeout:
 		return providerError(CodeTimeout, provider, "provider timed out", 0, nil)
 	case status >= http.StatusInternalServerError:

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -21,7 +22,7 @@ import (
 
 const productsText = `usage: nexalware <product> <command>
 
-  agentos   the open-source agent OS: init, engine, chat, transcribe, speak, models, ollama, conformance, driver
+  agentos   the open-source agent OS: init, engine, chat, transcribe, speak, voices, models, actions, ollama, conformance, driver
 
 Run nexalware agentos help for its commands.`
 
@@ -30,14 +31,22 @@ const usageText = `usage: nexalware agentos <command>
   init                     create .env and nexalware.toml, protect .env in .gitignore, start the engine
   engine start|stop|restart|status|logs
   chat [-model m] [-stream] [-system text] "prompt"
+  run [-model m] [-instructions text] [-thread id] [-max-cost usd] [-timeout 2m] "task"
+                           try an agent: it can lead helpers, and shows its answer, steps and cost
   transcribe [-model m] [-language en] <audio file>
-  speak [-model m] [-voice v] [-format wav] [-o file] "text"
+  speak [-model m] [-voice v[,v2...]] [-format wav] [-o file] "text"
+  voices                   list every voice and whether it can be used now
   models                   list catalog models and which are usable
+  models check [--yes]     find the models your providers offer now and choose which your app uses
+  actions list|show|resolve   review sensitive tool calls and record what really happened
   ollama status|install|pull   set up local models; nothing downloads unless you ask
   conformance -- <runner>  check that an SDK behaves as every SDK must
   driver new|test          create a driver, or check that one follows the driver protocol`
 
 const maxMessageBytes = 64 << 20
+
+// version is set at build time.
+var version = "0.1.0-dev"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -65,6 +74,8 @@ func agentos(args []string) {
 		err = initProject(args[1:])
 	case "engine":
 		err = engineCommand(args[1:])
+	case "run":
+		err = tryAgent(args[1:])
 	case "chat":
 		err = chat(args[1:])
 	case "transcribe":
@@ -72,7 +83,15 @@ func agentos(args []string) {
 	case "speak":
 		err = speak(args[1:])
 	case "models":
-		err = listModels(args[1:])
+		if len(args) > 1 && args[1] == "check" {
+			err = checkModels(args[2:])
+		} else {
+			err = listModels(args[1:])
+		}
+	case "voices":
+		err = listVoices(args[1:])
+	case "actions":
+		err = actionsCommand(args[1:])
 	case "ollama":
 		err = ollamaCommand(args[1:])
 	case "conformance":
@@ -84,10 +103,19 @@ func agentos(args []string) {
 	default:
 		fail(usageText)
 	}
+	var shown shownError
+	if errors.As(err, &shown) {
+		os.Exit(1)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", describe(err))
 		os.Exit(1)
 	}
+}
+
+// shownError is a failure the screen has already explained, so it only sets the exit status.
+type shownError struct {
+	error
 }
 
 // fail prints a message and exits with the usage status.

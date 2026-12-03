@@ -173,7 +173,9 @@ func (p *DriverProvider) error(ctx context.Context, err error, trailer metadata.
 	if message == "" {
 		message = "driver call failed"
 	}
-	return providerError(code, p.Name(), message, retryAfter, err)
+	e := providerError(code, p.Name(), message, retryAfter, err)
+	e.NotOffered = st.Code() == codes.NotFound
+	return e
 }
 
 // retryAfterOf reads the optional "retry-after" trailer, in whole seconds up to an hour.

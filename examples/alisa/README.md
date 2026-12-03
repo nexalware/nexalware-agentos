@@ -2,8 +2,6 @@
 
 Talk to Alisa or type to her, and she answers in voice, in text, or both. Show her a picture, or your screen, and she tells you what she sees. About 300 lines of Python on top of AgentOS.
 
-<!-- demo video goes here -->
-
 ## What it shows
 
 | AgentOS feature | Used for |
@@ -49,13 +47,17 @@ Talk, and Alisa answers when you pause. Or type a message and press Enter. You c
 
 The first time, your system may ask for permission to use the microphone. On macOS, allow it for your terminal or editor.
 
+## When something goes wrong
+
+The person talking to Alisa only ever sees plain messages, such as "I can't speak right now, so here is my answer in text." The technical reason (a provider's rate limit, a missing key, how long to wait) goes to `alisa.log` in this folder, for you as the owner.
+
 ## Settings
 
 All in the top of `agent.py`:
 
 | Setting | Default | Change it to |
 |---|---|---|
-| `VOICE` | `diana` | `troy`, `austin`, `daniel`, `autumn` or `hannah` |
+| `VOICE` | Groq's `diana`, then OpenAI's `nova` | Any voices from `nexalware agentos voices`, in the order you want them tried. Listen first with `python -c "from nexalware_agentos import audio; audio.preview('hannah').play()"` |
 | `CHAT_MODEL` | `nexalware/standard` | `nexalware/frontier`, or a model such as `anthropic/claude-sonnet-5-5` |
 | `SILENCE_SECONDS` | `0.8` | Higher if Alisa answers before you finish |
 | `GREETING`, `IDENTITY` | | Her first words and her personality |

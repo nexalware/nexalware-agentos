@@ -4,6 +4,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+
+	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/agentos/engine/internal/modules/actions"
+	"github.com/nexalware/agentos/engine/internal/modules/agents"
+	"github.com/nexalware/agentos/engine/internal/modules/memory"
+	"github.com/nexalware/agentos/engine/internal/modules/models"
 )
 
 const settingsTemplate = `# Nexalware AgentOS engine settings.
@@ -39,8 +45,23 @@ const settingsTemplate = `# Nexalware AgentOS engine settings.
 # circuit_failure_threshold = 5
 # circuit_open_seconds = 30
 
-# A model catalog of your own instead of the built-in one, e.g. to add models.
+# A model catalog of your own instead of the built-in one.
 # catalog = "models.toml"
+
+# Models of your own join the built-in list, and models marked unavailable are
+# never used. "nexalware agentos models check" adds both for you at the end of
+# this file; you can also write them yourself:
+#
+# [[models.chat]]
+# model = "ollama/qwen3:8b"
+# tier = "small"                  # frontier, standard or small
+# context_window = 40960
+# features = ["tools"]            # only once it passed: nexalware agentos models check
+# price = { input = 0, output = 0 }
+#
+# [[models.unavailable]]
+# model = "groq/old-model"
+# reason = "groq stopped offering it"
 
 # Let the engine download missing Ollama models by itself. Off by default so
 # nothing large is downloaded unless you ask: nexalware agentos ollama pull
@@ -57,7 +78,47 @@ const settingsTemplate = `# Nexalware AgentOS engine settings.
 # base_url = "https://llm.example.internal/v1"
 # api_key_env = "COMPANY_LLM_KEY"
 # default_max_tokens = 4096
+
+# Named voices. Use the name from code, e.g. audio.speak(text, voice="alisa").
+# The voices are tried in order; model is optional.
+#
+# [models.voices.alisa]
+# use = [
+#   { voice = "diana", model = "groq/canopylabs/orpheus-v1-english" },
+#   { voice = "nova", model = "openai/gpt-4o-mini-tts" },
+# ]
+
+[agents]
+# How many agents may run at once; more are refused as busy, never slowed down.
+# max_runs = 256
+
+[memory]
+# Where agents with memory keep each conversation: sqlite, postgres, or none.
+# none keeps nothing after a run ends. Delete a conversation with agent.forget(thread).
+# store = "sqlite"
+
+# The SQLite file, readable only by the engine's user.
+# path = ".nexalware/agentos.db"
+
+# For postgres: the name of the variable in .env that holds the database address.
+# url_env = "MEMORY_DATABASE_URL"
+
+# The newest messages kept per conversation; older ones are deleted.
+# max_messages_per_thread = 1000
+
+[actions]
+# The permanent record of every sensitive action agents take, such as payments.
+# It cannot be turned off. Review it with: nexalware agentos actions
+# store = "sqlite"
+# path = ".nexalware/agentos.db"
+# url_env = "ACTIONS_DATABASE_URL"
 `
+
+// otherModules are the engine's modules besides models, so reading nexalware.toml accepts their sections.
+func otherModules() []kernel.Module {
+	mem, log := memory.NewModule(), actions.NewModule()
+	return []kernel.Module{mem, log, agents.NewModule(models.NewModule(), mem, log)}
+}
 
 // writeSettings creates nexalware.toml with every setting at its default, and reports
 // whether it did; an existing file is never changed.

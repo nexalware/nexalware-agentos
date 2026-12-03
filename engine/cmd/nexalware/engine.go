@@ -59,22 +59,36 @@ func engineCommand(args []string) error {
 	return nil
 }
 
-// startEngine starts the engine in the background and waits until it answers.
+// startEngine starts the engine in the background, waits until it answers and says so.
 func startEngine(listen string) error {
-	if st, err := queryStatus(engineAddress()); err == nil {
+	st, already, err := launchEngine(listen)
+	if err != nil {
+		return err
+	}
+	if already {
 		fmt.Printf("engine already running (pid %d, %s)\n", st.GetPid(), st.GetListen())
 		return nil
 	}
+	fmt.Printf("engine started (pid %d, %s)\n", st.GetPid(), listen)
+	printProviders(st)
+	return nil
+}
+
+// launchEngine starts the engine without printing; already is true when one was running.
+func launchEngine(listen string) (*agentosv1.StatusResponse, bool, error) {
+	if st, err := queryStatus(engineAddress()); err == nil {
+		return st, true, nil
+	}
 	bin, err := enginePath()
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		return err
+		return nil, false, err
 	}
 	logs, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	defer logs.Close()
 
@@ -82,13 +96,13 @@ func startEngine(listen string) error {
 	cmd.Stdout, cmd.Stderr = logs, logs
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("cannot start %s: %w", bin, err)
+		return nil, false, fmt.Errorf("cannot start %s: %w", bin, err)
 	}
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
-		return err
+		return nil, false, err
 	}
 	if err := os.WriteFile(addressFile, []byte(listen), 0o600); err != nil {
-		return err
+		return nil, false, err
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -98,16 +112,14 @@ func startEngine(listen string) error {
 		select {
 		case <-exited:
 			os.Remove(pidFile)
-			return fmt.Errorf("the engine stopped during startup: %s", lastLogLine())
+			return nil, false, fmt.Errorf("the engine stopped during startup: %s", lastLogLine())
 		case <-time.After(200 * time.Millisecond):
 		}
 		if st, err := queryStatus(listen); err == nil {
-			fmt.Printf("engine started (pid %d, %s)\n", st.GetPid(), listen)
-			printProviders(st)
-			return nil
+			return st, false, nil
 		}
 	}
-	return fmt.Errorf("the engine did not answer within %s; see: nexalware agentos engine logs", readyTimeout)
+	return nil, false, fmt.Errorf("the engine did not answer within %s; see: nexalware agentos engine logs", readyTimeout)
 }
 
 // stopEngine stops the engine, forcing it after a timeout; it never signals an unrelated process.

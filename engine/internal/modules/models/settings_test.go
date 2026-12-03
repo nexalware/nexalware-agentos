@@ -77,10 +77,14 @@ api_key_env = "ACME_KEY"
 
 func TestUnsafeSettingsAreRefused(t *testing.T) {
 	cases := map[string]string{
-		"key over plain http": "[models.providers.x]\nkind = \"openai_compatible\"\nbase_url = \"http://llm.example.com/v1\"\napi_key_env = \"X_KEY\"\n",
-		"unknown field":       "[models]\ntimeout = 3\n",
-		"unknown kind":        "[models.providers.x]\nkind = \"magic\"\n",
-		"attempt over total":  "[models]\ntimeout_seconds = 10\nattempt_timeout_seconds = 20\n",
+		"key over plain http":  "[models.providers.x]\nkind = \"openai_compatible\"\nbase_url = \"http://llm.example.com/v1\"\napi_key_env = \"X_KEY\"\n",
+		"unknown field":        "[models]\ntimeout = 3\n",
+		"unknown kind":         "[models.providers.x]\nkind = \"magic\"\n",
+		"attempt over total":   "[models]\ntimeout_seconds = 10\nattempt_timeout_seconds = 20\n",
+		"voice without voices": "[models.voices.alisa]\nuse = []\n",
+		"bad voice name":       "[models.voices.alisa]\nuse = [{ voice = \"no spaces\" }]\n",
+		"bad named voice":      "[models.voices.\"my voice\"]\nuse = [{ voice = \"diana\" }]\n",
+		"unknown voice field":  "[models.voices.alisa]\nuse = [{ voice = \"diana\", speed = 2 }]\n",
 	}
 	for name, content := range cases {
 		if _, err := resolveFile(t, content, env(map[string]string{"X_KEY": "k"})); err == nil {
@@ -189,5 +193,22 @@ func TestBrokenCatalogFailsStartAndKeepsRoutingOnReload(t *testing.T) {
 	os.WriteFile(p.files.Config, []byte("[models]\ncatalog = \"missing.toml\"\n"), 0o600)
 	if err := m.Reload(p.env(t)); err == nil || m.Service().Router() != before {
 		t.Fatalf("a broken reload replaced the routing: %v", err)
+	}
+}
+
+func TestNamedVoicesAreRead(t *testing.T) {
+	cfg, err := resolveFile(t, `
+[models.voices.alisa]
+use = [
+  { voice = "diana", model = "groq/canopylabs/orpheus-v1-english" },
+  { voice = "nova" },
+]
+`, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []VoiceChoice{{Model: "groq/canopylabs/orpheus-v1-english", Voice: "diana"}, {Voice: "nova"}}
+	if !slices.Equal(cfg.Voices["alisa"], want) {
+		t.Fatalf("voices = %+v", cfg.Voices)
 	}
 }

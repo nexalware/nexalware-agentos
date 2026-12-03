@@ -55,7 +55,7 @@ func ollamaCommand(args []string) error {
 
 // ollamaServers reads nexalware.toml, .env and the catalog for the configured Ollama providers.
 func ollamaServers() ([]ollamaServer, error) {
-	resolved, catalog, err := models.ReadConfigured(kernel.Files{Config: "nexalware.toml", Env: ".env", Base: environment()})
+	resolved, catalog, err := models.ReadConfigured(kernel.Files{Config: "nexalware.toml", Env: ".env", Base: environment()}, otherModules()...)
 	if err != nil {
 		return nil, err
 	}

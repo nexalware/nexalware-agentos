@@ -26,6 +26,22 @@ service Engine {
 
   // Speak turns text into audio; a fallback model is used only if it has the voice and format.
   rpc Speak(SpeakRequest) returns (SpeakResponse);
+
+  // RunAgent runs one agent: the client starts it and answers tool calls and approvals,
+  // the engine streams text, progress and the result. A failed run ends with an error status.
+  rpc RunAgent(stream AgentClientMessage) returns (stream AgentEvent);
+
+  // ForgetThread deletes a thread's history from the owner's memory store.
+  rpc ForgetThread(ForgetThreadRequest) returns (ForgetThreadResponse);
+
+  // ListActions lists recorded actions of sensitive tools, unknown ones first, newest first.
+  rpc ListActions(ListActionsRequest) returns (ListActionsResponse);
+
+  // GetAction returns one recorded action.
+  rpc GetAction(GetActionRequest) returns (Action);
+
+  // ResolveAction records the real outcome of an action whose result never reached the engine.
+  rpc ResolveAction(ResolveActionRequest) returns (Action);
 }
 
 // HelloRequest identifies the SDK.
@@ -195,8 +211,18 @@ message ModelInfo {
 }
 
 // ListModelsResponse lists catalog models in preference order.
+//
+// Fields:
+//   named_voices: Voices the owner named in nexalware.toml, by name.
 message ListModelsResponse {
   repeated ModelInfo models = 1;
+  repeated NamedVoice named_voices = 2;
+}
+
+// NamedVoice is a voice the owner named in nexalware.toml, with its voices in order.
+message NamedVoice {
+  string name = 1;
+  repeated VoiceChoice voices = 2;
 }
 
 // TranscribeRequest is one recording to turn into text.
@@ -237,7 +263,8 @@ message TranscribeResponse {
 //   text: 1 to 4000 characters.
 //   voice: Empty uses each model's default voice.
 //   format: "wav", "mp3", "flac" or "ogg"; empty means "wav".
-//   voices: Voices in order of preference, at most 8; each model uses the first it offers. Replaces voice.
+//   voices: Voices in order of preference, at most 8, on any model that has them. Replaces voice.
+//   choices: Voices in order of preference, each optionally on one model. Replaces voice and voices.
 message SpeakRequest {
   string model = 1;
   string text = 2;
@@ -245,6 +272,16 @@ message SpeakRequest {
   string format = 4;
   CallLabels labels = 5;
   repeated string voices = 6;
+  repeated VoiceChoice choices = 7;
+}
+
+// VoiceChoice is one voice, optionally pinned to one speech model.
+//
+// Fields:
+//   model: e.g. "openai/tts-1"; empty means any speech model that has the voice.
+message VoiceChoice {
+  string model = 1;
+  string voice = 2;
 }
 
 // SpeakResponse is spoken audio.
@@ -311,4 +348,416 @@ message DriverStatus {
   string reason = 4;
   string version = 5;
   int64 restarts = 6;
+}
+
+// ForgetThreadRequest names the history to delete.
+//
+// Fields:
+//   agent: The agent whose history to delete; empty deletes the thread for every agent.
+//   thread: The thread, as sent in labels.thread.
+message ForgetThreadRequest {
+  string agent = 1;
+  string thread = 2;
+}
+
+// ForgetThreadResponse says how many stored messages were deleted.
+message ForgetThreadResponse {
+  int64 messages_deleted = 1;
+}
+
+// ActionStatus is where an action of a sensitive tool stands.
+enum ActionStatus {
+  ACTION_STATUS_UNSPECIFIED = 0;
+  ACTION_STATUS_REFUSED = 1;
+  ACTION_STATUS_AWAITING_APPROVAL = 2;
+  ACTION_STATUS_REJECTED = 3;
+  ACTION_STATUS_EXPIRED = 4;
+  ACTION_STATUS_RUNNING = 5;
+  ACTION_STATUS_DONE = 6;
+  ACTION_STATUS_FAILED = 7;
+  ACTION_STATUS_UNKNOWN = 8;
+}
+
+// Action is the record of one call to a sensitive tool, written before anything happens.
+//
+// Fields:
+//   arguments_sha256: Hex SHA-256 of arguments_json, the exact arguments approved and run.
+//   amount: The value of the tool's amount argument, when it has one.
+//   idempotency_key: The key the tool received; use it to look the action up where it went.
+//   repeat: The same tool and arguments ran earlier in this run.
+//   reason: Why it was refused, rejected, expired, failed or is unknown.
+//   approver: Who approved or rejected it, as the approver said.
+//   *_ms: Unix times in milliseconds; 0 when the step has not happened.
+//   output_json: The tool's result, at most 16 KiB.
+//   resolved: The outcome was recorded later with ResolveAction, by resolved_by.
+message Action {
+  string action_id = 1;
+  string run_id = 2;
+  string agent = 3;
+  string tool = 4;
+  string arguments_json = 5;
+  string arguments_sha256 = 6;
+  repeated Effect effects = 7;
+  optional double amount = 8;
+  string user = 9;
+  string thread = 10;
+  string idempotency_key = 11;
+  bool repeat = 12;
+  ActionStatus status = 13;
+  string reason = 14;
+  string approver = 15;
+  int64 created_ms = 16;
+  int64 decided_ms = 17;
+  int64 started_ms = 18;
+  int64 finished_ms = 19;
+  string output_json = 20;
+  string error = 21;
+  bool resolved = 22;
+  string resolved_by = 23;
+  string resolution_note = 24;
+  int64 resolved_ms = 25;
+}
+
+// ListActionsRequest filters the action log; empty fields match everything.
+//
+// Fields:
+//   limit: At most this many; unset means 50, at most 500.
+//   before_ms: Only actions created before this time, to page back.
+message ListActionsRequest {
+  repeated ActionStatus statuses = 1;
+  string agent = 2;
+  string user = 3;
+  string thread = 4;
+  string run_id = 5;
+  int32 limit = 6;
+  int64 before_ms = 7;
+}
+
+// ListActionsResponse holds the matching actions.
+message ListActionsResponse {
+  repeated Action actions = 1;
+}
+
+// GetActionRequest names one action.
+message GetActionRequest {
+  string action_id = 1;
+}
+
+// ResolveActionRequest records what really happened to a running or unknown action.
+//
+// Fields:
+//   outcome: DONE or FAILED.
+//   note: Why, e.g. "checked with the bank: transfer 8812 went through".
+//   resolved_by: Who resolved it.
+//   output_json, error: The tool's own result, when the SDK reports it after its connection closed.
+message ResolveActionRequest {
+  string action_id = 1;
+  ActionStatus outcome = 2;
+  string note = 3;
+  string resolved_by = 4;
+  string output_json = 5;
+  string error = 6;
+}
+
+// AgentClientMessage is one message from the SDK in a RunAgent stream; start comes first.
+message AgentClientMessage {
+  oneof message {
+    StartRun start = 1;
+    ToolResult tool_result = 2;
+    ApprovalDecision approval = 3;
+    CancelRun cancel = 4;
+    AddMessage add_message = 5;
+  }
+}
+
+// AddMessage is another message from the user while the run is going; the agent reads it before its
+// next step, and tools already running finish first.
+//
+// Fields:
+//   interrupt: Stop the model's current reply and read this message at once.
+message AddMessage {
+  Message message = 1;
+  bool interrupt = 2;
+}
+
+// StartRun starts an agent on one message from the user.
+//
+// Fields:
+//   labels: user and thread; thread selects the conversation memory. run is set by the engine.
+message StartRun {
+  AgentSpec agent = 1;
+  Message input = 2;
+  CallLabels labels = 3;
+}
+
+// AgentSpec describes an agent; it is sent with every run.
+//
+// Fields:
+//   name: 1-64 letters, digits, - or _; names memory and logs.
+//   model: A model or tier; empty means "nexalware/agent".
+//   memory: Keep the thread's history in the owner's memory store.
+//   helpers: How many helpers may run at once; unset means 4, 0 turns them off, at most 16.
+message AgentSpec {
+  string name = 1;
+  string model = 2;
+  string instructions = 3;
+  bool memory = 4;
+  AgentLimits limits = 5;
+  repeated ToolSpec tools = 6;
+  optional int32 helpers = 7;
+}
+
+// AgentLimits bound a run; unset fields take the engine's defaults.
+//
+// Fields:
+//   max_steps: Model calls per run; default 8.
+//   timeout_seconds: The whole run, tools included, time waiting for approval excluded; default 120.
+//   max_cost_usd: Total cost, helpers included; unset means no limit.
+//   approval_timeout_seconds: How long to wait for each approval; default 300, at most 3600.
+message AgentLimits {
+  optional int32 max_steps = 1;
+  optional double timeout_seconds = 2;
+  optional double max_cost_usd = 3;
+  optional int32 approval_timeout_seconds = 4;
+}
+
+// Effect is what a tool can touch; it decides which tools ask first.
+enum Effect {
+  EFFECT_UNSPECIFIED = 0;
+  EFFECT_FILES = 1;
+  EFFECT_NETWORK = 2;
+  EFFECT_SCREEN = 3;
+  EFFECT_COMMANDS = 4;
+  EFFECT_MONEY = 5;
+  EFFECT_MESSAGES = 6;
+}
+
+// ToolSpec describes one tool the agent may call.
+//
+// Fields:
+//   name: 1-64 letters, digits, - or _; unique within the agent.
+//   parameters_json: JSON Schema of the arguments, an object.
+//   requires_approval: Ask the approver before every call. A tool with effects or approval is
+//     sensitive: each call is written to the action log and calls run one at a time. A money
+//     tool must require approval.
+//   limits: Amount limits the engine enforces before asking anyone.
+//   function: Runs in the SDK's process.
+//   agent: Another agent used as a tool; its argument is {"task": string}.
+//   builtin: A tool of the engine's toolbox.
+message ToolSpec {
+  string name = 1;
+  string description = 2;
+  string parameters_json = 3;
+  bool requires_approval = 4;
+  repeated Effect effects = 5;
+  oneof kind {
+    FunctionTool function = 6;
+    AgentSpec agent = 7;
+    BuiltinTool builtin = 8;
+  }
+  ToolLimits limits = 9;
+}
+
+// ToolLimits bound the amount a sensitive tool moves.
+//
+// Fields:
+//   amount_argument: A required number argument holding the amount, e.g. "amount".
+//   max_amount: The most one call may move.
+//   max_total: The most all calls of this tool may move in one run, counting every call that
+//     was not refused, rejected or expired, since failed and unknown ones may have happened.
+message ToolLimits {
+  string amount_argument = 1;
+  optional double max_amount = 2;
+  optional double max_total = 3;
+}
+
+// FunctionTool marks a tool that runs in the SDK's process.
+message FunctionTool {}
+
+// BuiltinTool names a tool of the engine's toolbox.
+//
+// Fields:
+//   name: e.g. "files" or "web_fetch".
+//   settings_json: The tool's settings, e.g. {"folders": ["~/notes"], "write": true}.
+message BuiltinTool {
+  string name = 1;
+  string settings_json = 2;
+}
+
+// ToolResult answers one ToolCallRequested.
+//
+// Fields:
+//   output_json: The tool's result as JSON.
+//   error: The tool failed; the message is shown to the model.
+message ToolResult {
+  string call_id = 1;
+  oneof result {
+    string output_json = 2;
+    string error = 3;
+  }
+}
+
+// ApprovalDecision answers one ApprovalRequired.
+//
+// Fields:
+//   reason: Told to the model when rejected.
+//   for_run: Approve this tool for the rest of the run, where can_approve_for_run allows it.
+//   approver: Who decided, written to the action log.
+//   confirm_repeat: Needed to approve a repeat.
+message ApprovalDecision {
+  string approval_id = 1;
+  bool approved = 2;
+  string reason = 3;
+  bool for_run = 4;
+  string approver = 5;
+  bool confirm_repeat = 6;
+}
+
+// CancelRun stops the run and every helper.
+message CancelRun {}
+
+// AgentEvent is one event of a RunAgent stream.
+//
+// Fields:
+//   text: The agent's words: updates along the way, then the final answer.
+message AgentEvent {
+  oneof event {
+    RunStarted started = 1;
+    TextDelta text = 2;
+    Progress progress = 3;
+    ToolCallRequested tool_call = 4;
+    ApprovalRequired approval = 5;
+    RunCompleted completed = 6;
+  }
+}
+
+// RunStarted is the first event of a run.
+//
+// Fields:
+//   model: The model that leads the run; it may change on fallback.
+//   helpers: Helpers allowed at once; 0 when off or the model cannot lead them.
+//   advice: Plain words for the developer, never the end user, e.g. that the model cannot
+//     lead helpers and what to use instead; empty when there is nothing to say.
+message RunStarted {
+  string run_id = 1;
+  string model = 2;
+  int32 helpers = 3;
+  string advice = 4;
+}
+
+// ProgressKind is what happened.
+enum ProgressKind {
+  PROGRESS_KIND_UNSPECIFIED = 0;
+  PROGRESS_KIND_HELPER_STARTED = 1;
+  PROGRESS_KIND_HELPER_FINISHED = 2;
+  PROGRESS_KIND_HELPER_FAILED = 3;
+  PROGRESS_KIND_HELPER_CANCELLED = 4;
+  PROGRESS_KIND_TOOL_STARTED = 5;
+  PROGRESS_KIND_TOOL_FINISHED = 6;
+  PROGRESS_KIND_MESSAGE_RECEIVED = 7;
+  PROGRESS_KIND_MESSAGE_REFUSED = 8;
+}
+
+// Progress says what is happening, in plain words fit for the end user.
+//
+// Fields:
+//   run_id: The run it is about: the agent's or a helper's.
+//   parent_run_id: The agent's run when run_id is a helper.
+//   task: A helper's task, in a few words.
+//   message: e.g. "Started a helper: Nigeria"; never technical details.
+message Progress {
+  ProgressKind kind = 1;
+  string run_id = 2;
+  string parent_run_id = 3;
+  string task = 4;
+  string tool = 5;
+  string message = 6;
+}
+
+// ToolCallRequested asks the SDK to run one of its function tools.
+//
+// Fields:
+//   run_id: The run that asked: the agent's or a helper's.
+//   arguments_json: Already checked against the tool's JSON Schema.
+//   idempotency_key: The same for a retried call, so it can be recognised.
+//   timeout_seconds: The SDK should answer within this time.
+//   action_id: For a sensitive tool, its record in the action log.
+//   agent: The name of the agent that asked: the run's own, or an agent it uses as a tool.
+message ToolCallRequested {
+  string call_id = 1;
+  string run_id = 2;
+  string tool = 3;
+  string arguments_json = 4;
+  string idempotency_key = 5;
+  double timeout_seconds = 6;
+  string action_id = 7;
+  string agent = 8;
+}
+
+// ApprovalRequired asks the approver whether a tool call may run.
+//
+// Fields:
+//   approval_id: Also the id of the action in the action log.
+//   effects: What the call can touch.
+//   timeout_seconds: With no answer by then, the call is rejected.
+//   summary: The exact call in plain words, built from the arguments, never from the model's words.
+//   repeat: The same tool and arguments already ran in this run; approving it needs confirm_repeat.
+//   can_approve_for_run: for_run is allowed; never for money tools or repeats.
+//   agent: The name of the agent whose tool it is.
+message ApprovalRequired {
+  string approval_id = 1;
+  string run_id = 2;
+  string tool = 3;
+  string arguments_json = 4;
+  repeated Effect effects = 5;
+  double timeout_seconds = 6;
+  string summary = 7;
+  bool repeat = 8;
+  optional double amount = 9;
+  bool can_approve_for_run = 10;
+  string agent = 11;
+}
+
+// HelperOutcome is how a helper ended.
+enum HelperOutcome {
+  HELPER_OUTCOME_UNSPECIFIED = 0;
+  HELPER_OUTCOME_COMPLETED = 1;
+  HELPER_OUTCOME_FAILED = 2;
+  HELPER_OUTCOME_CANCELLED = 3;
+}
+
+// HelperSummary is one helper's task, outcome, time and cost.
+//
+// Fields:
+//   cost_usd: 0 with cost_known false when a model has no price.
+message HelperSummary {
+  string run_id = 1;
+  string task = 2;
+  HelperOutcome outcome = 3;
+  string model = 4;
+  double seconds = 5;
+  Usage usage = 6;
+  double cost_usd = 7;
+  bool cost_known = 8;
+}
+
+// RunCompleted is the last event of a successful run.
+//
+// Fields:
+//   text: The final answer; it stands on its own.
+//   updates: What the agent told the user along the way.
+//   steps: Model calls made by the agent, helpers excluded.
+//   usage, cost_usd: The whole run, helpers included.
+//   incomplete: Time or budget ran short; text says which parts are missing.
+message RunCompleted {
+  string run_id = 1;
+  string text = 2;
+  repeated string updates = 3;
+  int32 steps = 4;
+  int32 tool_calls = 5;
+  Usage usage = 6;
+  double cost_usd = 7;
+  bool cost_known = 8;
+  repeated HelperSummary helpers = 9;
+  bool incomplete = 10;
 }

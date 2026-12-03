@@ -14,6 +14,9 @@ import (
 // AliasProvider is the reserved prefix of tier aliases such as "nexalware/standard".
 const AliasProvider = "nexalware"
 
+// AgentAlias picks models that call tools and lead helpers well; it is the default model of agents.
+const AgentAlias = AliasProvider + "/agent"
+
 //go:embed catalog.toml
 var builtinCatalog []byte
 
@@ -42,6 +45,11 @@ func (t Tier) rank() int {
 	return 0
 }
 
+// Rank orders tiers: higher is better, 0 for an unknown tier.
+func (t Tier) Rank() int {
+	return t.rank()
+}
+
 // ChatModel is a chat model the engine may pick on its own.
 type ChatModel struct {
 	Model           string   `toml:"model"`
@@ -51,6 +59,62 @@ type ChatModel struct {
 	MinImageSide    int      `toml:"min_image_side"`
 	MaxOutputTokens int64    `toml:"max_output_tokens"`
 	StopSequences   *bool    `toml:"stop_sequences"`
+	Features        []string `toml:"features"`
+	Price           *Price   `toml:"price"`
+}
+
+// Model features, each set only after live tests.
+const (
+	FeatureTools   = "tools"
+	FeatureHelpers = "helpers"
+)
+
+// Price is a model's price in USD per million tokens.
+//
+// Fields:
+//
+//	CacheRead, CacheWrite: Unset means the input price.
+//	LongPromptOver, Long: Prices that apply instead when a prompt has more input tokens than this.
+type Price struct {
+	Input          float64  `toml:"input"`
+	Output         float64  `toml:"output"`
+	CacheRead      *float64 `toml:"cache_read"`
+	CacheWrite     *float64 `toml:"cache_write"`
+	LongPromptOver int64    `toml:"long_prompt_over"`
+	Long           *Price   `toml:"long"`
+}
+
+// Cost returns the USD cost of one call's usage.
+func (p Price) Cost(u Usage) float64 {
+	if p.Long != nil && p.LongPromptOver > 0 && u.InputTokens > p.LongPromptOver {
+		return p.Long.Cost(u)
+	}
+	uncached := max(u.InputTokens-u.CacheReadTokens-u.CacheWriteTokens, 0)
+	cost := float64(uncached)*p.Input + float64(u.OutputTokens)*p.Output +
+		float64(u.CacheReadTokens)*orPrice(p.CacheRead, p.Input) + float64(u.CacheWriteTokens)*orPrice(p.CacheWrite, p.Input)
+	return cost / 1_000_000
+}
+
+// orPrice returns the price if set, else the fallback.
+func orPrice(price *float64, fallback float64) float64 {
+	if price == nil {
+		return fallback
+	}
+	return *price
+}
+
+// valid checks that every price is zero or more.
+func (p Price) valid() bool {
+	ok := p.Input >= 0 && p.Output >= 0 && orPrice(p.CacheRead, 0) >= 0 && orPrice(p.CacheWrite, 0) >= 0 && p.LongPromptOver >= 0
+	if p.Long != nil {
+		ok = ok && p.LongPromptOver > 0 && p.Long.Long == nil && p.Long.valid()
+	}
+	return ok
+}
+
+// Has reports whether the model has a tested feature.
+func (m ChatModel) Has(feature string) bool {
+	return slices.Contains(m.Features, feature)
 }
 
 // AcceptsImages reports whether the model reads images.
@@ -71,7 +135,15 @@ func (m ChatModel) provider() string {
 
 // abilities returns what every listing of one model must agree on.
 func (m ChatModel) abilities() string {
-	return fmt.Sprint(m.ContextWindow, m.Inputs, m.MinImageSide, m.MaxOutputTokens, m.stopSequencesWork())
+	return fmt.Sprint(m.ContextWindow, m.Inputs, m.MinImageSide, m.MaxOutputTokens, m.stopSequencesWork(), m.Features, m.priceText())
+}
+
+// priceText renders the price for comparing listings.
+func (m ChatModel) priceText() string {
+	if m.Price == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%+v", *m.Price)
 }
 
 // AudioModel is a speech-to-text or text-to-speech model; only speech models have voices and formats.
@@ -209,7 +281,66 @@ func validateChatModel(m ChatModel) error {
 			return fmt.Errorf("model catalog entry %q has unknown input %q", m.Model, input)
 		}
 	}
+	for _, feature := range m.Features {
+		if feature != FeatureTools && feature != FeatureHelpers {
+			return fmt.Errorf("model catalog entry %q has unknown feature %q", m.Model, feature)
+		}
+	}
+	if m.Has(FeatureHelpers) && !m.Has(FeatureTools) {
+		return fmt.Errorf("model catalog entry %q has helpers without tools", m.Model)
+	}
+	if m.Price != nil && !m.Price.valid() {
+		return fmt.Errorf("model catalog entry %q has an invalid price", m.Model)
+	}
 	return nil
+}
+
+// WithOwner returns the catalog with the owner's models from nexalware.toml: each replaces the
+// built-in entries of the same model and joins the end of its tier, and unavailable models are
+// left out everywhere.
+func (c *Catalog) WithOwner(chat []ChatModel, unavailable []Unavailable) (*Catalog, error) {
+	if len(chat) == 0 && len(unavailable) == 0 {
+		return c, nil
+	}
+	skip := map[string]bool{}
+	for _, u := range unavailable {
+		if !modelNamePattern.MatchString(u.Model) {
+			return nil, fmt.Errorf("models.unavailable: %q is not a <provider>/<model> name", u.Model)
+		}
+		skip[u.Model] = true
+	}
+	owned := map[string]bool{}
+	listed := map[string]bool{}
+	for i := range chat {
+		m := &chat[i]
+		if len(m.Inputs) == 0 {
+			m.Inputs = []string{"text"}
+		}
+		if m.MinImageSide == 0 {
+			m.MinImageSide = 1
+		}
+		if err := validateChatModel(*m); err != nil {
+			return nil, fmt.Errorf("models.chat: %w", err)
+		}
+		key := m.Model + "@" + string(m.Tier)
+		if listed[key] {
+			return nil, fmt.Errorf("models.chat lists %s twice in tier %s", m.Model, m.Tier)
+		}
+		listed[key] = true
+		owned[m.Model] = true
+	}
+	merged := &Catalog{Transcription: c.Transcription, Speech: c.Speech, Named: c.Named}
+	for _, m := range c.Chat {
+		if !owned[m.Model] && !skip[m.Model] {
+			merged.Chat = append(merged.Chat, m)
+		}
+	}
+	for _, m := range chat {
+		if !skip[m.Model] {
+			merged.Chat = append(merged.Chat, m)
+		}
+	}
+	return merged, nil
 }
 
 // Lookup finds a model by name, returning its home-tier listing.

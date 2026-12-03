@@ -11,9 +11,15 @@ const (
 	SkipCircuitOpen = "circuit_open"
 	SkipRateLimited = "rate_limited"
 	SkipNotReady    = "not_ready"
+	SkipNotOffered  = "not_offered"
 )
 
-const maxPausedModels = 1024
+const notOfferedMessage = "provider does not offer this model; run `nexalware agentos models check` to update nexalware.toml"
+
+const (
+	maxPausedModels = 1024
+	notOfferedFor   = 15 * time.Minute
+)
 
 // Health decides which candidates to skip without calling them.
 type Health struct {
@@ -24,6 +30,7 @@ type Health struct {
 	log       *slog.Logger
 	circuits  map[string]*circuit
 	paused    map[string]time.Time
+	missing   map[string]time.Time
 	held      map[string]bool
 	down      map[string]bool
 }
@@ -47,6 +54,7 @@ func NewHealth(threshold int, openFor time.Duration, now func() time.Time, log *
 		log:       log,
 		circuits:  map[string]*circuit{},
 		paused:    map[string]time.Time{},
+		missing:   map[string]time.Time{},
 		held:      map[string]bool{},
 		down:      map[string]bool{},
 	}
@@ -60,6 +68,12 @@ func (h *Health) SkipReason(provider, model string) string {
 		return SkipNotReady
 	}
 	now := h.now()
+	if until, ok := h.missing[model]; ok {
+		if now.Before(until) {
+			return SkipNotOffered
+		}
+		delete(h.missing, model)
+	}
 	if until, ok := h.paused[model]; ok {
 		if now.Before(until) {
 			return SkipRateLimited
@@ -80,11 +94,14 @@ func (h *Health) SkipReason(provider, model string) string {
 	return ""
 }
 
-// Wait returns how long a rate-limit pause or open circuit still skips a model; 0 if neither.
+// Wait returns how long a missing model, rate-limit pause or open circuit still skips a model; 0 if none.
 func (h *Health) Wait(provider, model string) time.Duration {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
+	if until, ok := h.missing[model]; ok && now.Before(until) {
+		return until.Sub(now)
+	}
 	if until, ok := h.paused[model]; ok && now.Before(until) {
 		return until.Sub(now)
 	}
@@ -110,6 +127,18 @@ func (h *Health) RecordFailure(provider, model string, err *Error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
+	if err.NotOffered {
+		if until, ok := h.missing[model]; !ok || !now.Before(until) {
+			h.log.Warn("the provider says it does not offer this model, so it is skipped for a while; "+
+				"run `nexalware agentos models check` to update nexalware.toml",
+				"provider", provider, "model", model, "skip_minutes", notOfferedFor.Minutes())
+		}
+		dropExpired(h.missing, now)
+		if _, ok := h.missing[model]; ok || len(h.missing) < maxPausedModels {
+			h.missing[model] = now.Add(notOfferedFor)
+		}
+		return
+	}
 	if err.Code == CodeRateLimited {
 		if err.RetryAfter > 0 {
 			h.pause(model, now.Add(err.RetryAfter), now)
@@ -146,11 +175,12 @@ func (h *Health) Hold(model string) {
 	h.held[model] = true
 }
 
-// Release lets a held model be called again.
+// Release lets a held or missing model be called again, e.g. once it is downloaded.
 func (h *Health) Release(model string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.held, model)
+	delete(h.missing, model)
 }
 
 // HoldProvider skips every model of a provider until ReleaseProvider, e.g. while its driver restarts.
@@ -169,14 +199,20 @@ func (h *Health) ReleaseProvider(provider string) {
 
 // pause skips a model until a time, dropping expired pauses to bound memory.
 func (h *Health) pause(model string, until, now time.Time) {
-	if len(h.paused) >= maxPausedModels {
-		for m, t := range h.paused {
-			if !t.After(now) {
-				delete(h.paused, m)
-			}
-		}
-	}
+	dropExpired(h.paused, now)
 	if len(h.paused) < maxPausedModels {
 		h.paused[model] = until
+	}
+}
+
+// dropExpired forgets passed times once a map reaches its bound.
+func dropExpired(times map[string]time.Time, now time.Time) {
+	if len(times) < maxPausedModels {
+		return
+	}
+	for m, t := range times {
+		if !t.After(now) {
+			delete(times, m)
+		}
 	}
 }

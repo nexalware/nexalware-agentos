@@ -1,7 +1,10 @@
 // Package models routes chat requests across AI providers.
 package models
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Role is the author of a message.
 type Role string
@@ -11,7 +14,36 @@ const (
 	RoleSystem    Role = "system"
 	RoleUser      Role = "user"
 	RoleAssistant Role = "assistant"
+	RoleTool      Role = "tool"
 )
+
+// Tool-call bounds that keep a misbehaving model from bloating a run.
+const (
+	maxToolCalls     = 64
+	maxArgumentBytes = 1 << 20
+)
+
+// ToolDef is a tool offered to the model.
+//
+// Fields:
+//
+//	Parameters: JSON Schema of the arguments, an object.
+type ToolDef struct {
+	Name        string
+	Description string
+	Parameters  json.RawMessage
+}
+
+// ToolCall is the model's request to run one tool.
+//
+// Fields:
+//
+//	Arguments: JSON text as the model wrote it; checked by the agent loop, not here.
+type ToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
 
 // Image is an inline image whose bytes and size have been validated.
 type Image struct {
@@ -28,9 +60,17 @@ type Part struct {
 }
 
 // Message is one message of a conversation.
+//
+// Fields:
+//
+//	ToolCalls: Assistant messages only: the tools the model asked to run.
+//	ToolCallID, IsError: Tool messages only: which call this result answers, and whether it failed.
 type Message struct {
-	Role  Role
-	Parts []Part
+	Role       Role
+	Parts      []Part
+	ToolCalls  []ToolCall
+	ToolCallID string
+	IsError    bool
 }
 
 // Text joins the message's text parts with blank lines.
@@ -61,6 +101,7 @@ type Request struct {
 	MaxTokens   *int
 	Temperature *float64
 	Stop        []string
+	Tools       []ToolDef
 }
 
 // FinishReason says why generation stopped.
@@ -72,6 +113,7 @@ const (
 	FinishLength        FinishReason = "length"
 	FinishContentFilter FinishReason = "content_filter"
 	FinishOther         FinishReason = "other"
+	FinishToolCalls     FinishReason = "tool_calls"
 )
 
 // Usage counts tokens.
@@ -85,13 +127,14 @@ type Usage struct {
 // Completion is a provider's whole reply.
 type Completion struct {
 	Text         string
+	ToolCalls    []ToolCall
 	FinishReason FinishReason
 	Usage        Usage
 	ResponseID   string
 	Model        string
 }
 
-// Event is a streamed piece of text, or the finished reply.
+// Event is a streamed piece of text, or the finished reply; tool calls arrive whole in End.
 type Event struct {
 	Text string
 	End  *Completion

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import logging
 import os
 import queue
 import re
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,7 +25,7 @@ import numpy as np
 import onnxruntime as ort
 import sounddevice as sd
 
-from nexalware_agentos import Message, NexalwareError, audio, models
+from nexalware_agentos import Labels, Message, NexalwareError, Voice, audio, models
 from nexalware_agentos.models import IMAGE_TYPES
 
 RATE = 16000
@@ -35,10 +37,16 @@ SMOOTHING = 8
 SILENCE_SECONDS = 0.8
 MAX_SECONDS = 30
 SPEECH_CHUNK = 190
+log = logging.getLogger("alisa")
 VOICE_RETRY_SECONDS = 5
 VOICE_WAIT_SECONDS = 70
 CHAT_MODEL = "nexalware/standard"
-VOICE = ["diana", "nova"]
+VOICE = [
+    Voice("diana", "groq/canopylabs/orpheus-v1-english"),
+    Voice("nova", "openai/gpt-4o-mini-tts"),
+]
+LOG_FILE = Path(__file__).parent / "alisa.log"
+CONVERSATION = Labels(thread=f"alisa-{uuid.uuid4().hex}")
 VAD_MODEL = Path(__file__).parent / "models" / "silero_vad.onnx"
 VAD_URL = "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
 SCREEN_SIDE = 1600
@@ -253,12 +261,13 @@ def speak_part(text: str) -> bytes:
     waited = 0.0
     while True:
         try:
-            return audio.speak(text, voice=VOICE).audio
+            return audio.speak(text, voice=VOICE, labels=CONVERSATION).audio
         except NexalwareError as err:
             pause = err.retry_after or VOICE_RETRY_SECONDS
             if err.code != "upstream_rate_limited" or waited + pause > VOICE_WAIT_SECONDS:
                 raise
-        status(f"The voice provider asked Alisa to slow down; she continues in {pause:.0f}s...")
+        log.warning("voice rate-limited (%s); waiting %.0fs before trying again", err, pause)
+        status("One moment...")
         time.sleep(pause)
         waited += pause
 
@@ -277,25 +286,21 @@ def say(text: str) -> None:
 
 
 def speak_reply(reply: str, mode: str) -> None:
-    """Speak the whole reply, showing it as text if the voice cannot be made."""
+    """Speak the whole reply; if no voice can be made, show it as text and log why for the owner."""
     try:
         say(reply)
     except NexalwareError as err:
+        log.error("could not speak a reply: code=%s retry_after=%s: %s", err.code, err.retry_after, err)
         if err.code == "upstream_rate_limited":
-            wait = " for now"
-            if err.retry_after:
-                minutes = err.retry_after / 60
-                wait = f" for about {minutes:.0f} minutes" if minutes >= 2 else f" for about {err.retry_after:.0f} seconds"
-            status(f"Voice unavailable{wait}: every voice provider's limit is used up. Add OPENAI_API_KEY\n")
-            status("to .env for a second voice. Alisa will try her voice again on the next answer.\n")
-        else:
-            status(f"Could not speak: {err}\n")
+            log.error("every voice in VOICE is rate-limited; add another provider's key, e.g. OPENAI_API_KEY")
+        status("(I can't speak right now, so here is my answer in text.)\n")
         if mode == "voice":
             status(f"Alisa: {reply}\n")
 
 
 def main() -> None:
     """Listen, think and answer until the user says goodbye."""
+    logging.basicConfig(filename=LOG_FILE, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     mode = choose_mode(parse_args().reply)
     status("Starting the engine...")
     models.list_models()
@@ -338,7 +343,7 @@ def main() -> None:
                     images.append(shot)
                     status(f"Screenshot attached: {shot.name}\n")
                 else:
-                    status("Screenshots work on macOS only; drop an image file instead.\n")
+                    status("I can only see your screen on a Mac. Drop an image file here instead.\n")
             if images:
                 status(f"Looking at {len(images)} image{'s' if len(images) > 1 else ''}...")
             else:
@@ -347,7 +352,8 @@ def main() -> None:
             reply = models.chat(CHAT_MODEL, history, system=system, max_tokens=400).text.strip()
             thought = time.monotonic() - began
         except (NexalwareError, ValueError, OSError) as err:
-            status(f"Something went wrong: {err}\n")
+            log.error("could not answer: %s: %s", type(err).__name__, err)
+            status("Sorry, I couldn't answer that. Please try again in a moment.\n")
             if history and history[-1].role == "user":
                 history.pop()
             continue

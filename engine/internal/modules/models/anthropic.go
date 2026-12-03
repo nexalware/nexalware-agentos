@@ -18,6 +18,7 @@ var anthropicStopReasons = map[string]FinishReason{
 	"max_tokens":                    FinishLength,
 	"model_context_window_exceeded": FinishLength,
 	"refusal":                       FinishContentFilter,
+	"tool_use":                      FinishToolCalls,
 }
 
 var anthropicStreamErrors = map[string]Code{
@@ -78,14 +79,23 @@ func (p *Anthropic) Complete(ctx context.Context, req Request) (Completion, erro
 		return Completion{}, providerError(CodeBadResponse, p.name, "provider returned an invalid response", 0, err)
 	}
 	var text strings.Builder
+	var calls []ToolCall
 	for _, block := range parsed.Content {
-		if block.Type == "text" {
+		switch block.Type {
+		case "text":
 			text.WriteString(block.Text)
+		case "tool_use":
+			calls = append(calls, ToolCall{ID: block.ID, Name: block.Name, Arguments: string(block.Input)})
 		}
+	}
+	calls, err = checkToolCalls(p.name, calls)
+	if err != nil {
+		return Completion{}, err
 	}
 	return Completion{
 		Text:         text.String(),
-		FinishReason: anthropicFinish(parsed.StopReason),
+		ToolCalls:    calls,
+		FinishReason: withToolCalls(anthropicFinish(parsed.StopReason), calls),
 		Usage:        parsed.Usage.normalised(),
 		ResponseID:   boundedID(parsed.ID),
 		Model:        boundedID(parsed.Model),
@@ -103,6 +113,7 @@ func (p *Anthropic) Stream(ctx context.Context, req Request) iter.Seq2[Event, er
 		payload["stream"] = true
 		var usage anthropicUsage
 		var stopReason, responseID, model string
+		var calls streamedCalls
 		for data, err := range streamSSE(ctx, p.client, p.name, p.endpoint, p.headers, payload) {
 			if err != nil {
 				yield(Event{}, err)
@@ -119,9 +130,22 @@ func (p *Anthropic) Stream(ctx context.Context, req Request) iter.Seq2[Event, er
 					responseID, model = event.Message.ID, event.Message.Model
 					usage.merge(event.Message.Usage)
 				}
+			case "content_block_start":
+				if b := event.ContentBlock; b != nil && b.Type == "tool_use" {
+					if err := calls.add(p.name, event.Index, b.ID, b.Name, ""); err != nil {
+						yield(Event{}, err)
+						return
+					}
+				}
 			case "content_block_delta":
 				if event.Delta != nil && event.Delta.Type == "text_delta" && event.Delta.Text != "" {
 					if !yield(Event{Text: event.Delta.Text}, nil) {
+						return
+					}
+				}
+				if event.Delta != nil && event.Delta.Type == "input_json_delta" {
+					if err := calls.add(p.name, event.Index, "", "", event.Delta.PartialJSON); err != nil {
+						yield(Event{}, err)
 						return
 					}
 				}
@@ -146,8 +170,14 @@ func (p *Anthropic) Stream(ctx context.Context, req Request) iter.Seq2[Event, er
 			yield(Event{}, providerError(CodeBadResponse, p.name, "provider stream ended early", 0, nil))
 			return
 		}
+		done, err := checkToolCalls(p.name, calls.list())
+		if err != nil {
+			yield(Event{}, err)
+			return
+		}
 		yield(Event{End: &Completion{
-			FinishReason: anthropicFinish(stopReason),
+			ToolCalls:    done,
+			FinishReason: withToolCalls(anthropicFinish(stopReason), done),
 			Usage:        usage.normalised(),
 			ResponseID:   boundedID(responseID),
 			Model:        boundedID(model),
@@ -177,6 +207,13 @@ func (p *Anthropic) payload(req Request) (map[string]any, error) {
 	if len(req.Stop) > 0 {
 		payload["stop_sequences"] = req.Stop
 	}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "input_schema": t.Parameters})
+		}
+		payload["tools"] = tools
+	}
 	return payload, nil
 }
 
@@ -189,17 +226,41 @@ func (p *Anthropic) splitConversation(messages []Message) (string, []map[string]
 			system = append(system, m.Text())
 			continue
 		}
-		content := anthropicContent(m)
-		if n := len(turns); n > 0 && turns[n-1]["role"] == string(m.Role) {
+		role, content := anthropicTurn(m)
+		if n := len(turns); n > 0 && turns[n-1]["role"] == role {
 			turns[n-1]["content"] = joinContent(turns[n-1]["content"], content)
 			continue
 		}
-		turns = append(turns, map[string]any{"role": string(m.Role), "content": content})
+		turns = append(turns, map[string]any{"role": role, "content": content})
 	}
 	if len(turns) == 0 || turns[0]["role"] != string(RoleUser) || turns[len(turns)-1]["role"] != string(RoleUser) {
 		return "", nil, providerError(CodeRejected, p.name, "conversation must start and end with a user message", 0, nil)
 	}
 	return strings.Join(system, "\n\n"), turns, nil
+}
+
+// anthropicTurn returns a message's role and content; tool results are user turns.
+func anthropicTurn(m Message) (string, any) {
+	switch {
+	case m.Role == RoleTool:
+		return string(RoleUser), []map[string]any{{
+			"type": "tool_result", "tool_use_id": m.ToolCallID, "content": m.Text(), "is_error": m.IsError,
+		}}
+	case len(m.ToolCalls) > 0:
+		var blocks []map[string]any
+		if text := m.Text(); text != "" {
+			blocks = append(blocks, map[string]any{"type": "text", "text": text})
+		}
+		for _, c := range m.ToolCalls {
+			input := json.RawMessage(c.Arguments)
+			if !json.Valid(input) {
+				input = json.RawMessage("{}")
+			}
+			blocks = append(blocks, map[string]any{"type": "tool_use", "id": c.ID, "name": c.Name, "input": input})
+		}
+		return string(m.Role), blocks
+	}
+	return string(m.Role), anthropicContent(m)
 }
 
 // anthropicContent sends text-only messages as a string and others as blocks.
@@ -297,24 +358,34 @@ type anthropicResponse struct {
 	Model      string `json:"model"`
 	StopReason string `json:"stop_reason"`
 	Content    []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type  string          `json:"type"`
+		Text  string          `json:"text"`
+		ID    string          `json:"id"`
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
 	} `json:"content"`
 	Usage *anthropicUsage `json:"usage"`
 }
 
 // anthropicEvent is one stream event; unknown types are ignored.
 type anthropicEvent struct {
-	Type    string `json:"type"`
+	Type         string `json:"type"`
+	Index        int    `json:"index"`
+	ContentBlock *struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"content_block"`
 	Message *struct {
 		ID    string          `json:"id"`
 		Model string          `json:"model"`
 		Usage *anthropicUsage `json:"usage"`
 	} `json:"message"`
 	Delta *struct {
-		Type       string `json:"type"`
-		Text       string `json:"text"`
-		StopReason string `json:"stop_reason"`
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
 	Usage *anthropicUsage `json:"usage"`
 	Error *struct {

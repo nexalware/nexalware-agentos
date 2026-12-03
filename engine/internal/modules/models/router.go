@@ -20,6 +20,8 @@ type Needs struct {
 	SmallestImageSide int
 	MaxTokens         int
 	UsesStop          bool
+	Tools             bool
+	Priced            bool
 }
 
 // NeedsOf estimates a request's needs.
@@ -27,6 +29,9 @@ func NeedsOf(messages []Message, maxTokens *int, stop []string) Needs {
 	needs := Needs{UsesStop: len(stop) > 0}
 	var chars, images int64
 	for _, m := range messages {
+		for _, c := range m.ToolCalls {
+			chars += int64(len(c.Name) + len(c.Arguments))
+		}
 		for _, p := range m.Parts {
 			if p.Image == nil {
 				chars += int64(len(p.Text))
@@ -62,6 +67,10 @@ func (n Needs) unmetBy(m ChatModel) string {
 		return "output_too_long"
 	case n.Tokens > m.ContextWindow:
 		return "context_too_small"
+	case n.Tools && !m.Has(FeatureTools):
+		return "no_tools"
+	case n.Priced && m.Price == nil:
+		return "no_price"
 	}
 	return ""
 }
@@ -79,7 +88,19 @@ type Router struct {
 	providers        map[string]Provider
 	catalog          *Catalog
 	defaultFallbacks []string
+	voices           map[string][]VoiceChoice
 	log              *slog.Logger
+}
+
+// WithVoices sets the voices the owner named in nexalware.toml and returns the router.
+func (r *Router) WithVoices(voices map[string][]VoiceChoice) *Router {
+	r.voices = voices
+	return r
+}
+
+// NamedVoices returns the voices the owner named in nexalware.toml.
+func (r *Router) NamedVoices() map[string][]VoiceChoice {
+	return r.voices
 }
 
 // NewRouter creates a router over the configured providers.
@@ -125,10 +146,12 @@ func (r *Router) Plan(model string, needs Needs, fallbacks []string, allowDowngr
 	var requested ChatModel
 	var known bool
 	rank := 0
-	if prefix == AliasProvider {
+	if model == AgentAlias {
+		chosen = append(r.forAgents(needs), r.explicit(fallbacks, 0, needs)...)
+	} else if prefix == AliasProvider {
 		tier := Tier(rest)
 		if tier.rank() == 0 {
-			return nil, modelNotFound("unknown alias %q; use nexalware/frontier, nexalware/standard or nexalware/small", model)
+			return nil, modelNotFound("unknown alias %q; use nexalware/agent, nexalware/frontier, nexalware/standard or nexalware/small", model)
 		}
 		rank = tier.rank()
 		chosen = append(r.fromCatalog(rank, needs, allowDowngrade), r.explicit(fallbacks, rank, needs)...)
@@ -139,6 +162,9 @@ func (r *Router) Plan(model string, needs Needs, fallbacks []string, allowDowngr
 				return nil, err
 			}
 			rank = requested.Tier.rank()
+		}
+		if !known && needs.Priced {
+			return nil, invalidRequest("model %q is not in the catalog, so it has no price and max_cost_usd cannot be enforced", model)
 		}
 		chosen = []candidate{{model: model}}
 		switch {
@@ -185,6 +211,10 @@ func requestedCanTake(model string, m ChatModel, needs Needs) error {
 		return invalidRequest("model %q cannot use stop sequences reliably; remove stop or choose another model", model)
 	case "output_too_long":
 		return invalidRequest("model %q can generate at most %d tokens", model, m.MaxOutputTokens)
+	case "no_tools":
+		return invalidRequest("model %q has not passed the tool tests; use a tier such as nexalware/standard, or a model marked features = [\"tools\"]", model)
+	case "no_price":
+		return invalidRequest("model %q has no price in the catalog, so max_cost_usd cannot be enforced", model)
 	}
 	return nil
 }
@@ -206,11 +236,32 @@ func (r *Router) fromCatalog(rank int, needs Needs, allowDowngrade bool) []candi
 	return chosen
 }
 
+// forAgents lists the models behind nexalware/agent: those that lead helpers well, then any that call
+// tools, each group by tier from standard up to frontier and then small.
+func (r *Router) forAgents(needs Needs) []candidate {
+	var chosen []candidate
+	for _, helpers := range []bool{true, false} {
+		for _, tier := range []Tier{TierStandard, TierFrontier, TierSmall} {
+			for _, m := range r.catalog.Chat {
+				if m.Tier == tier && m.Has(FeatureTools) && m.Has(FeatureHelpers) == helpers &&
+					r.Usable(m) && needs.unmetBy(m) == "" {
+					chosen = append(chosen, candidate{model: m.Model})
+				}
+			}
+		}
+	}
+	return chosen
+}
+
 // explicit filters a caller's or operator's list.
 func (r *Router) explicit(names []string, rank int, needs Needs) []candidate {
 	var chosen []candidate
 	for _, name := range names {
 		m, ok := r.catalog.Lookup(name)
+		if !ok && needs.Priced {
+			r.log.Info("fallback model cannot take request", "model", name, "reason", "no_price")
+			continue
+		}
 		if !ok {
 			chosen = append(chosen, candidate{model: name})
 			continue
@@ -245,6 +296,9 @@ func (r *Router) whyAlone(model string, known bool, requested ChatModel, needs N
 	}
 	if !known && prefix != AliasProvider {
 		return "the model is not in the catalog; add it there or send fallback models"
+	}
+	if model == AgentAlias {
+		return "only one configured model in the catalog calls tools; add a key for another provider"
 	}
 	tier := Tier(rest)
 	if known {

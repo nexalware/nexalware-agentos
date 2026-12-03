@@ -23,6 +23,26 @@ type Settings struct {
 	CircuitOpenSeconds    int                         `toml:"circuit_open_seconds"`
 	OllamaAutoPull        bool                        `toml:"ollama_auto_pull"`
 	Providers             map[string]ProviderSettings `toml:"providers"`
+	Voices                map[string]NamedVoice       `toml:"voices"`
+	Chat                  []ChatModel                 `toml:"chat"`
+	Unavailable           []Unavailable               `toml:"unavailable"`
+}
+
+// Unavailable is a model the owner's engine must not use, e.g. one its provider stopped offering.
+type Unavailable struct {
+	Model  string `toml:"model"`
+	Reason string `toml:"reason"`
+}
+
+// NamedVoice is a voice the owner names in nexalware.toml, tried in order.
+type NamedVoice struct {
+	Use []VoiceSetting `toml:"use"`
+}
+
+// VoiceSetting is one voice of a named voice; an empty Model means any model that has it.
+type VoiceSetting struct {
+	Voice string `toml:"voice"`
+	Model string `toml:"model"`
 }
 
 // ProviderSettings is one [models.providers.<name>] table.
@@ -44,6 +64,9 @@ type Resolved struct {
 	CircuitOpen      time.Duration
 	OllamaAutoPull   bool
 	Providers        []ProviderConfig
+	Voices           map[string][]VoiceChoice
+	Chat             []ChatModel
+	Unavailable      []Unavailable
 }
 
 // kind describes a provider type the engine has an adapter for.
@@ -87,10 +110,17 @@ func (s *Settings) Resolve(getenv func(string) string) (Resolved, error) {
 		FailureThreshold: orZero(s.FailureThreshold, 5),
 		CircuitOpen:      seconds(s.CircuitOpenSeconds, 30),
 		OllamaAutoPull:   s.OllamaAutoPull,
+		Chat:             s.Chat,
+		Unavailable:      s.Unavailable,
 	}
 	if r.AttemptTimeout > r.Timeout {
 		return Resolved{}, errors.New("models.attempt_timeout_seconds must not exceed timeout_seconds")
 	}
+	voices, err := resolveVoices(s.Voices)
+	if err != nil {
+		return Resolved{}, err
+	}
+	r.Voices = voices
 	providers := s.Providers
 	if len(providers) == 0 {
 		providers = map[string]ProviderSettings{}
@@ -113,6 +143,26 @@ func (s *Settings) Resolve(getenv func(string) string) (Resolved, error) {
 		}
 	}
 	return r, nil
+}
+
+// resolveVoices checks the named voices and turns them into voice choices.
+func resolveVoices(named map[string]NamedVoice) (map[string][]VoiceChoice, error) {
+	out := make(map[string][]VoiceChoice, len(named))
+	for name, nv := range named {
+		switch {
+		case !voicePattern.MatchString(name):
+			return nil, fmt.Errorf("models.voices.%s: the name must be 1-64 letters, digits, - or _", name)
+		case len(nv.Use) == 0 || len(nv.Use) > MaxVoicePreferences:
+			return nil, fmt.Errorf("models.voices.%s: use must list 1 to %d voices", name, MaxVoicePreferences)
+		}
+		for _, v := range nv.Use {
+			if !voicePattern.MatchString(v.Voice) {
+				return nil, fmt.Errorf("models.voices.%s: voice %q must be 1-64 letters, digits, - or _", name, v.Voice)
+			}
+			out[name] = append(out[name], VoiceChoice{Model: v.Model, Voice: v.Voice})
+		}
+	}
+	return out, nil
 }
 
 // resolveProvider resolves one provider and reports whether it is enabled.
@@ -175,9 +225,10 @@ func LoadCatalogFile(path string) (*Catalog, error) {
 }
 
 // ReadConfigured reads the settings files and returns the resolved models settings and catalog,
-// for commands that work without a running engine.
-func ReadConfigured(files kernel.Files) (Resolved, *Catalog, error) {
-	snap, err := kernel.ReadSettings(files, []kernel.Module{NewModule()})
+// for commands that work without a running engine; others are the engine's other modules, whose
+// sections the file may hold.
+func ReadConfigured(files kernel.Files, others ...kernel.Module) (Resolved, *Catalog, error) {
+	snap, err := kernel.ReadSettings(files, append([]kernel.Module{NewModule()}, others...))
 	if err != nil {
 		return Resolved{}, nil, err
 	}
@@ -185,8 +236,18 @@ func ReadConfigured(files kernel.Files) (Resolved, *Catalog, error) {
 	if err != nil {
 		return Resolved{}, nil, err
 	}
-	catalog, err := LoadCatalogFile(resolved.Catalog)
+	catalog, err := resolved.LoadCatalog()
 	return resolved, catalog, err
+}
+
+// LoadCatalog reads the catalog, then adds the owner's models from nexalware.toml and leaves out
+// the ones marked unavailable.
+func (r Resolved) LoadCatalog() (*Catalog, error) {
+	catalog, err := LoadCatalogFile(r.Catalog)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.WithOwner(r.Chat, r.Unavailable)
 }
 
 // orZero returns value unless it is zero, else fallback.

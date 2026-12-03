@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
 	"github.com/nexalware/agentos/engine/internal/dotenv"
+	"github.com/nexalware/agentos/engine/internal/termui"
 )
 
 // envVar is one variable nexalware agentos init writes to .env.
@@ -39,45 +41,108 @@ const envHeader = `# Nexalware AgentOS settings. Keep this file secret: nexalwar
 var ignoredPaths = []string{".env", ".nexalware/"}
 
 // initProject creates .env, protects it and the engine's files in .gitignore,
-// starts the engine and prints next steps for the project's language.
+// starts the engine and shows next steps for the project's language.
 func initProject(args []string) error {
 	flags := flag.NewFlagSet("init", flag.ExitOnError)
 	noStart := flags.Bool("no-start", false, "do not start the engine")
 	flags.Parse(args)
+	ui := termui.New(true)
+	if _, err := os.Stat("nexalware.toml"); errors.Is(err, fs.ErrNotExist) {
+		ui.Banner(version)
+	}
+	start := launchEngine
+	if *noStart {
+		start = nil
+	}
+	return setUp(ui, start)
+}
 
+// setUp does the work of init and explains each step on ui; start is nil when the engine
+// should not be started.
+func setUp(ui *termui.UI, start func(string) (*agentosv1.StatusResponse, bool, error)) error {
+	ui.Intro("Let's set up AgentOS in this folder")
 	added, created, err := writeEnv(".env")
 	if err != nil {
+		ui.Fail("Could not write .env")
 		return err
 	}
 	switch {
 	case created:
-		fmt.Println("created .env with every supported setting; all providers are optional")
+		ui.Done("Created .env", "your API keys, private to you and never committed")
 	case len(added) > 0:
-		fmt.Printf("kept your .env and added the missing settings: %s\n", strings.Join(added, ", "))
+		ui.Done("Updated .env", "kept your values and added "+joinWords(added))
 	default:
-		fmt.Println(".env already has every setting")
+		ui.Done(".env is ready", "it already has every setting")
 	}
 	settingsCreated, err := writeSettings("nexalware.toml")
 	if err != nil {
+		ui.Fail("Could not write nexalware.toml")
 		return err
 	}
 	if settingsCreated {
-		fmt.Println("created nexalware.toml with every engine setting at its default; change any you like")
+		ui.Done("Created nexalware.toml", "your settings, safe to share; every line starts at its default")
+	} else {
+		ui.Done("Kept your nexalware.toml", "nothing in it was changed")
 	}
 	ignored, err := protect(".gitignore")
 	if err != nil {
+		ui.Fail("Could not update .gitignore")
 		return err
 	}
 	if len(ignored) > 0 {
-		fmt.Printf("added %s to .gitignore so keys and engine files are never committed\n", strings.Join(ignored, " and "))
+		ui.Done("Updated .gitignore", joinWords(ignored)+" will never be committed")
 	}
-	if !*noStart {
-		if err := startEngine(defaultListen); err != nil {
-			return err
+	if start != nil {
+		spin := ui.Spin("Starting the engine…")
+		st, already, err := start(defaultListen)
+		if err != nil {
+			spin.Fail("The engine did not start")
+			ui.Line(ui.Dim(err.Error()))
+			ui.Line(ui.Dim("See what happened: ") + ui.Accent("nexalware agentos engine logs"))
+			ui.Outro("Fix the problem above, then run init again.")
+			return shownError{err}
+		}
+		note := "running in the background"
+		if providers := st.GetProviders(); len(providers) > 0 {
+			var names []string
+			for _, p := range providers {
+				names = append(names, displayName(p, p))
+			}
+			note += ", using " + joinWords(names)
+		}
+		if already {
+			spin.Done("The engine is already running", note)
+		} else {
+			spin.Done("Engine started", note)
 		}
 	}
-	printNextSteps(hasProviderKey())
+	showNextSteps(ui, hasProviderKey())
 	return nil
+}
+
+// showNextSteps says what can be built and what to do next, with a first program in the
+// project's language.
+func showNextSteps(ui *termui.UI, configured bool) {
+	ui.Section("What you can build")
+	ui.Line("• Agents that use your tools, remember conversations and ask before risky actions")
+	ui.Line("• Teams of agents, and helpers that split big jobs")
+	ui.Line("• Voice and image apps, on any major AI model or free local models")
+	ui.Outro("Next steps")
+	step := 1
+	if !configured {
+		ui.Step(step, "Add a key to .env, for example "+ui.Accent("GROQ_API_KEY=…"),
+			ui.Dim("or use free local models: ")+ui.Accent("nexalware agentos ollama install")+ui.Dim(", then ")+
+				ui.Accent("nexalware agentos ollama pull qwen3:8b"),
+			ui.Dim("One provider is enough. The engine picks it up without a restart."))
+		step++
+	}
+	ui.Step(step, "Choose your models:  "+ui.Accent("nexalware agentos models check"),
+		ui.Dim("Run it again whenever you add a key, pull a local model, or a provider changes its models."))
+	ui.Step(step+1, "Say hello:  "+ui.Accent(`nexalware agentos chat "Hello"`))
+	ui.Step(step+2, "Then from your code:")
+	ui.Code(firstProgram(detectLanguage()))
+	ui.Note("Manage the engine:  nexalware agentos engine status | restart | stop | logs")
+	ui.Note("Learn more:  https://nexalware.com/agentos")
 }
 
 // writeEnv creates .env, or appends the settings it lacks without touching
@@ -162,21 +227,6 @@ func hasProviderKey() bool {
 	return false
 }
 
-// printNextSteps shows what to do next, with a first program in the project's language.
-func printNextSteps(configured bool) {
-	fmt.Println("\nNext steps:")
-	step := 1
-	if !configured {
-		fmt.Printf("  %d. Open .env and fill in at least one provider; the others can stay empty.\n", step)
-		fmt.Println("     The engine picks it up on the next request, no restart needed.")
-		step++
-	}
-	fmt.Printf("  %d. Try it from the terminal: nexalware agentos chat \"Hello\"\n", step)
-	fmt.Printf("  %d. Then from your code:\n\n%s\n", step+1, indent(firstProgram(detectLanguage())))
-	fmt.Println("Manage the engine with: nexalware agentos engine status | restart | stop | logs")
-	fmt.Println("Engine settings (timeouts, fallbacks, providers) are in nexalware.toml.")
-}
-
 // detectLanguage guesses the project's language from its files.
 func detectLanguage() string {
 	for _, probe := range []struct{ file, language string }{
@@ -201,9 +251,4 @@ func firstProgram(language string) string {
 		return p
 	}
 	return programs["python"] + "\n\n" + programs["typescript"] + "\n\n" + programs["go"]
-}
-
-// indent prefixes every line with spaces.
-func indent(s string) string {
-	return "     " + strings.ReplaceAll(s, "\n", "\n     ") + "\n"
 }

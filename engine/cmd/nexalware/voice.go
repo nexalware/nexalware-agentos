@@ -67,7 +67,7 @@ func transcribe(args []string) error {
 func speak(args []string) error {
 	flags := flag.NewFlagSet("speak", flag.ExitOnError)
 	model := flags.String("model", "", "text-to-speech model; default nexalware/speech")
-	voice := flags.String("voice", "", "voice; default the model's first voice")
+	voice := flags.String("voice", "", "voice, or voices in order of preference separated by commas; default the model's first voice")
 	format := flags.String("format", "wav", "wav, mp3, flac or ogg")
 	output := flags.String("o", "", "output file; default speech.<format>")
 	flags.Parse(args)
@@ -81,9 +81,15 @@ func speak(args []string) error {
 	defer closeConn()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	res, err := client.Speak(ctx, &agentosv1.SpeakRequest{
-		Model: *model, Text: flags.Arg(0), Voice: *voice, Format: *format,
-	})
+	req := &agentosv1.SpeakRequest{Model: *model, Text: flags.Arg(0), Format: *format}
+	if strings.Contains(*voice, ",") {
+		for _, v := range strings.Split(*voice, ",") {
+			req.Voices = append(req.Voices, strings.TrimSpace(v))
+		}
+	} else {
+		req.Voice = *voice
+	}
+	res, err := client.Speak(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -93,6 +99,48 @@ func speak(args []string) error {
 	}
 	fmt.Printf("[%s%s, voice %s]\nwrote %s (%d KiB)\n", res.GetModel(), fallbackNote(res.GetFallback()),
 		res.GetVoice(), path, len(res.GetAudio())>>10)
+	return nil
+}
+
+// listVoices prints every voice of every speech model, and whether it can be used now.
+func listVoices([]string) error {
+	client, ctx, closeConn, err := connect(engineAddress())
+	if err != nil {
+		return err
+	}
+	defer closeConn()
+	res, err := client.ListModels(ctx, &agentosv1.ListModelsRequest{})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%-10s %-38s %-16s %s\n", "VOICE", "MODEL", "FORMATS", "STATE")
+	for _, m := range res.GetModels() {
+		if m.GetKind() != "speech" {
+			continue
+		}
+		state := "usable"
+		if !m.GetUsable() {
+			state = "provider not configured"
+		}
+		for i, v := range m.GetVoices() {
+			note := ""
+			if i == 0 {
+				note = " (default)"
+			}
+			fmt.Printf("%-10s %-38s %-16s %s%s\n", v, m.GetModel(), strings.Join(m.GetFormats(), ","), state, note)
+		}
+	}
+	if len(res.GetNamedVoices()) > 0 {
+		fmt.Println("\nNamed in nexalware.toml:")
+		for _, nv := range res.GetNamedVoices() {
+			var parts []string
+			for _, c := range nv.GetVoices() {
+				parts = append(parts, strings.TrimSuffix(c.GetVoice()+" ("+c.GetModel()+")", " ()"))
+			}
+			fmt.Printf("  %-10s %s\n", nv.GetName(), strings.Join(parts, ", then "))
+		}
+	}
+	fmt.Println("\nTry one: nexalware agentos speak -model <model> -voice <voice> \"Hello\"")
 	return nil
 }
 

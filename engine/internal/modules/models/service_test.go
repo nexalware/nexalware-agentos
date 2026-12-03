@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"iter"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -428,4 +430,62 @@ func cmpOr[T comparable](a, b T) T {
 		return a
 	}
 	return b
+}
+
+func TestAModelTheProviderNoLongerOffersIsSkippedForAWhile(t *testing.T) {
+	gone := statusError("alpha", http.StatusNotFound, 0)
+	a := &fake{name: "alpha", err: gone}
+	b := &fake{name: "beta", pieces: []string{"b"}}
+	h := newHarness(t, testCatalog(), providers(a, b), 0)
+
+	for range 3 {
+		res, err := h.service.Chat(context.Background(), ChatInput{Model: "nexalware/frontier", Messages: userSays("hi")})
+		if err != nil || res.Model != "beta/top" {
+			t.Fatalf("res=%+v err=%v", res, err)
+		}
+	}
+	if a.callCount() != 1 {
+		t.Errorf("the removed model was called %d times, want 1", a.callCount())
+	}
+	if n := strings.Count(h.logs.String(), "nexalware agentos models check"); n != 1 {
+		t.Errorf("warned %d times, want once:\n%s", n, h.logs.String())
+	}
+	_, err := h.service.Chat(context.Background(), ChatInput{Model: "alpha/top", Messages: userSays("hi"), Fallbacks: []string{}})
+	assertCode(t, err, CodeUpstreamNotFound)
+	if e, _ := AsError(err); !strings.Contains(e.Message, "models check") || a.callCount() != 1 {
+		t.Errorf("err = %v, calls = %d", err, a.callCount())
+	}
+
+	h.health.Release("alpha/top")
+	a.err = nil
+	a.pieces = []string{"a"}
+	if res, err := h.service.Chat(context.Background(), ChatInput{Model: "nexalware/frontier", Messages: userSays("hi")}); err != nil || res.Model != "alpha/top" {
+		t.Fatalf("after a download: res=%+v err=%v", res, err)
+	}
+}
+
+func TestOnlyAMissingModelIsRemembered(t *testing.T) {
+	now := time.Unix(0, 0)
+	h := NewHealth(3, 30*time.Second, func() time.Time { return now }, slog.New(slog.DiscardHandler))
+	h.RecordFailure("groq", "groq/m", statusError("groq", http.StatusNotFound, 0))
+	if h.SkipReason("groq", "groq/m") != SkipNotOffered || h.SkipReason("groq", "groq/other") != "" {
+		t.Fatal("a missing model must skip only that model")
+	}
+	if wait := h.Wait("groq", "groq/m"); wait != notOfferedFor {
+		t.Errorf("wait = %s", wait)
+	}
+	now = now.Add(notOfferedFor)
+	if h.SkipReason("groq", "groq/m") != "" {
+		t.Fatal("the model was not tried again after a while")
+	}
+	h.RecordFailure("driver", "driver/m", providerError(CodeUpstreamNotFound, "driver", "driver does not offer this call", 0, nil))
+	if h.SkipReason("driver", "driver/m") != "" {
+		t.Fatal("a call the driver lacks is not a missing model")
+	}
+	for i := range maxPausedModels + 10 {
+		h.RecordFailure("groq", fmt.Sprintf("groq/made-up-%d", i), statusError("groq", http.StatusNotFound, 0))
+	}
+	if len(h.missing) > maxPausedModels {
+		t.Errorf("remembered %d models, more than %d", len(h.missing), maxPausedModels)
+	}
 }

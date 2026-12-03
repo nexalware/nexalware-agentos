@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -37,6 +38,9 @@ class StreamCall(Protocol[M_co]):
     def __iter__(self) -> Iterator[M_co]: ...
 
     def cancel(self) -> bool: ...
+
+
+log = logging.getLogger("nexalware_agentos")
 
 
 def binary(name: str) -> str:
@@ -124,6 +128,23 @@ class Engine:
         call: StreamCall[M] = rpc(request, timeout=timeout, metadata=self._metadata)
         return call
 
+    def bidi(
+        self,
+        method: str,
+        requests: Iterator[Message],
+        response_type: type[M],
+        timeout: float | None,
+    ) -> StreamCall[M]:
+        """Open a two-way stream, starting the engine first if needed."""
+        self._ensure_ready()
+        rpc = self._channel.stream_stream(
+            SERVICE + method,
+            request_serializer=_serialize,
+            response_deserializer=response_type.FromString,
+        )
+        call: StreamCall[M] = rpc(requests, timeout=timeout, metadata=self._metadata)
+        return call
+
     def _open_channel(self) -> grpc.Channel:
         """Open a channel that accepts audio replies as large as the engine sends."""
         return grpc.insecure_channel(
@@ -142,17 +163,26 @@ class Engine:
             if self._ready:
                 return
             try:
-                self._hello()
+                running = self._hello().engine_version
             except EngineUnavailableError:
                 if not self._may_start:
                     raise
                 self._start()
-                self._channel.close()
-                self._channel = self._open_channel()
-                self._hello()
+                self._reconnect()
+                running = ""
+            if self._may_start and _outdated(running, sdk_version()):
+                log.info("restarting engine %s to match the SDK %s", running, sdk_version())
+                self._run("engine", "restart")
+                self._reconnect()
             self._ready = True
 
-    def _hello(self) -> None:
+    def _reconnect(self) -> None:
+        """Open a new channel and agree on the protocol again."""
+        self._channel.close()
+        self._channel = self._open_channel()
+        self._hello()
+
+    def _hello(self) -> pb.HelloResponse:
         """Check that the engine speaks this SDK's protocol."""
         request = pb.HelloRequest(
             sdk="python", sdk_version=sdk_version(), protocol_versions=[PROTOCOL_VERSION]
@@ -163,24 +193,32 @@ class Engine:
             response_deserializer=pb.HelloResponse.FromString,
         )
         try:
-            rpc(request, timeout=3, metadata=self._metadata)
+            response: pb.HelloResponse = rpc(request, timeout=3, metadata=self._metadata)
         except grpc.RpcError as error:
             raise from_rpc(error) from None
+        return response
 
     def _start(self) -> None:
         """Start the engine in the background with ``nexalware agentos engine start``."""
+        self._run("engine", "start", "-listen", self.address)
+
+    def _run(self, *args: str) -> None:
+        """Run a ``nexalware agentos`` command, raising when it fails."""
         result = subprocess.run(
-            [binary("nexalware"), "agentos", "engine", "start", "-listen", self.address],
-            capture_output=True,
-            text=True,
-            check=False,
+            [binary("nexalware"), "agentos", *args], capture_output=True, text=True, check=False
         )
         if result.returncode != 0:
             raise EngineUnavailableError(
-                "could not start the engine: " + (result.stderr or result.stdout).strip(),
+                f"could not {' '.join(args[:2])}: " + (result.stderr or result.stdout).strip(),
                 "engine_start_failed",
                 "UNAVAILABLE",
             )
+
+
+def _outdated(running: str, wanted: str) -> bool:
+    """Report whether a running engine is a different release than this SDK's."""
+    released = all(v and "dev" not in v and "local" not in v for v in (running, wanted))
+    return released and running != wanted
 
 
 def default_engine() -> Engine:

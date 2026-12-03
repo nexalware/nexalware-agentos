@@ -34,6 +34,7 @@ proto:
 binaries:
 	$(MAKE) -C $(ENGINE) build
 	mkdir -p $(PKG)/bin
+	rm -f $(PKG)/bin/nexalware$(EXE) $(PKG)/bin/nexalware-engine$(EXE)
 	cp $(ENGINE)/bin/nexalware$(EXE) $(ENGINE)/bin/nexalware-engine$(EXE) $(PKG)/bin/
 
 wheel: binaries

@@ -135,7 +135,7 @@ func (m *Module) build(env kernel.Env) (*built, error) {
 		return nil, err
 	}
 	env.Watch(resolved.Catalog)
-	catalog, err := LoadCatalogFile(resolved.Catalog)
+	catalog, err := resolved.LoadCatalog()
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (m *Module) router(b *built) *Router {
 			described = append(described, dm)
 		}
 	}
-	return NewRouter(b.providers, b.catalog.withDrivers(described), b.resolved.FallbackModels, m.log)
+	return NewRouter(b.providers, b.catalog.withDrivers(described), b.resolved.FallbackModels, m.log).WithVoices(b.resolved.Voices)
 }
 
 // commit keeps what routing was built from and follows the drivers it uses. The caller holds m.mu.

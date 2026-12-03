@@ -19,13 +19,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Engine_Hello_FullMethodName      = "/nexalware.agentos.v1.Engine/Hello"
-	Engine_ListModels_FullMethodName = "/nexalware.agentos.v1.Engine/ListModels"
-	Engine_Chat_FullMethodName       = "/nexalware.agentos.v1.Engine/Chat"
-	Engine_StreamChat_FullMethodName = "/nexalware.agentos.v1.Engine/StreamChat"
-	Engine_Status_FullMethodName     = "/nexalware.agentos.v1.Engine/Status"
-	Engine_Transcribe_FullMethodName = "/nexalware.agentos.v1.Engine/Transcribe"
-	Engine_Speak_FullMethodName      = "/nexalware.agentos.v1.Engine/Speak"
+	Engine_Hello_FullMethodName         = "/nexalware.agentos.v1.Engine/Hello"
+	Engine_ListModels_FullMethodName    = "/nexalware.agentos.v1.Engine/ListModels"
+	Engine_Chat_FullMethodName          = "/nexalware.agentos.v1.Engine/Chat"
+	Engine_StreamChat_FullMethodName    = "/nexalware.agentos.v1.Engine/StreamChat"
+	Engine_Status_FullMethodName        = "/nexalware.agentos.v1.Engine/Status"
+	Engine_Transcribe_FullMethodName    = "/nexalware.agentos.v1.Engine/Transcribe"
+	Engine_Speak_FullMethodName         = "/nexalware.agentos.v1.Engine/Speak"
+	Engine_RunAgent_FullMethodName      = "/nexalware.agentos.v1.Engine/RunAgent"
+	Engine_ForgetThread_FullMethodName  = "/nexalware.agentos.v1.Engine/ForgetThread"
+	Engine_ListActions_FullMethodName   = "/nexalware.agentos.v1.Engine/ListActions"
+	Engine_GetAction_FullMethodName     = "/nexalware.agentos.v1.Engine/GetAction"
+	Engine_ResolveAction_FullMethodName = "/nexalware.agentos.v1.Engine/ResolveAction"
 )
 
 // EngineClient is the client API for Engine service.
@@ -48,6 +53,17 @@ type EngineClient interface {
 	Transcribe(ctx context.Context, in *TranscribeRequest, opts ...grpc.CallOption) (*TranscribeResponse, error)
 	// Speak turns text into audio; a fallback model is used only if it has the voice and format.
 	Speak(ctx context.Context, in *SpeakRequest, opts ...grpc.CallOption) (*SpeakResponse, error)
+	// RunAgent runs one agent: the client starts it and answers tool calls and approvals,
+	// the engine streams text, progress and the result. A failed run ends with an error status.
+	RunAgent(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentClientMessage, AgentEvent], error)
+	// ForgetThread deletes a thread's history from the owner's memory store.
+	ForgetThread(ctx context.Context, in *ForgetThreadRequest, opts ...grpc.CallOption) (*ForgetThreadResponse, error)
+	// ListActions lists recorded actions of sensitive tools, unknown ones first, newest first.
+	ListActions(ctx context.Context, in *ListActionsRequest, opts ...grpc.CallOption) (*ListActionsResponse, error)
+	// GetAction returns one recorded action.
+	GetAction(ctx context.Context, in *GetActionRequest, opts ...grpc.CallOption) (*Action, error)
+	// ResolveAction records the real outcome of an action whose result never reached the engine.
+	ResolveAction(ctx context.Context, in *ResolveActionRequest, opts ...grpc.CallOption) (*Action, error)
 }
 
 type engineClient struct {
@@ -137,6 +153,59 @@ func (c *engineClient) Speak(ctx context.Context, in *SpeakRequest, opts ...grpc
 	return out, nil
 }
 
+func (c *engineClient) RunAgent(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentClientMessage, AgentEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Engine_ServiceDesc.Streams[1], Engine_RunAgent_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[AgentClientMessage, AgentEvent]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Engine_RunAgentClient = grpc.BidiStreamingClient[AgentClientMessage, AgentEvent]
+
+func (c *engineClient) ForgetThread(ctx context.Context, in *ForgetThreadRequest, opts ...grpc.CallOption) (*ForgetThreadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForgetThreadResponse)
+	err := c.cc.Invoke(ctx, Engine_ForgetThread_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineClient) ListActions(ctx context.Context, in *ListActionsRequest, opts ...grpc.CallOption) (*ListActionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListActionsResponse)
+	err := c.cc.Invoke(ctx, Engine_ListActions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineClient) GetAction(ctx context.Context, in *GetActionRequest, opts ...grpc.CallOption) (*Action, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Action)
+	err := c.cc.Invoke(ctx, Engine_GetAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *engineClient) ResolveAction(ctx context.Context, in *ResolveActionRequest, opts ...grpc.CallOption) (*Action, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Action)
+	err := c.cc.Invoke(ctx, Engine_ResolveAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EngineServer is the server API for Engine service.
 // All implementations must embed UnimplementedEngineServer
 // for forward compatibility.
@@ -157,6 +226,17 @@ type EngineServer interface {
 	Transcribe(context.Context, *TranscribeRequest) (*TranscribeResponse, error)
 	// Speak turns text into audio; a fallback model is used only if it has the voice and format.
 	Speak(context.Context, *SpeakRequest) (*SpeakResponse, error)
+	// RunAgent runs one agent: the client starts it and answers tool calls and approvals,
+	// the engine streams text, progress and the result. A failed run ends with an error status.
+	RunAgent(grpc.BidiStreamingServer[AgentClientMessage, AgentEvent]) error
+	// ForgetThread deletes a thread's history from the owner's memory store.
+	ForgetThread(context.Context, *ForgetThreadRequest) (*ForgetThreadResponse, error)
+	// ListActions lists recorded actions of sensitive tools, unknown ones first, newest first.
+	ListActions(context.Context, *ListActionsRequest) (*ListActionsResponse, error)
+	// GetAction returns one recorded action.
+	GetAction(context.Context, *GetActionRequest) (*Action, error)
+	// ResolveAction records the real outcome of an action whose result never reached the engine.
+	ResolveAction(context.Context, *ResolveActionRequest) (*Action, error)
 	mustEmbedUnimplementedEngineServer()
 }
 
@@ -187,6 +267,21 @@ func (UnimplementedEngineServer) Transcribe(context.Context, *TranscribeRequest)
 }
 func (UnimplementedEngineServer) Speak(context.Context, *SpeakRequest) (*SpeakResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Speak not implemented")
+}
+func (UnimplementedEngineServer) RunAgent(grpc.BidiStreamingServer[AgentClientMessage, AgentEvent]) error {
+	return status.Error(codes.Unimplemented, "method RunAgent not implemented")
+}
+func (UnimplementedEngineServer) ForgetThread(context.Context, *ForgetThreadRequest) (*ForgetThreadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForgetThread not implemented")
+}
+func (UnimplementedEngineServer) ListActions(context.Context, *ListActionsRequest) (*ListActionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListActions not implemented")
+}
+func (UnimplementedEngineServer) GetAction(context.Context, *GetActionRequest) (*Action, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAction not implemented")
+}
+func (UnimplementedEngineServer) ResolveAction(context.Context, *ResolveActionRequest) (*Action, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveAction not implemented")
 }
 func (UnimplementedEngineServer) mustEmbedUnimplementedEngineServer() {}
 func (UnimplementedEngineServer) testEmbeddedByValue()                {}
@@ -328,6 +423,85 @@ func _Engine_Speak_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Engine_RunAgent_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(EngineServer).RunAgent(&grpc.GenericServerStream[AgentClientMessage, AgentEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Engine_RunAgentServer = grpc.BidiStreamingServer[AgentClientMessage, AgentEvent]
+
+func _Engine_ForgetThread_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForgetThreadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServer).ForgetThread(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Engine_ForgetThread_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServer).ForgetThread(ctx, req.(*ForgetThreadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Engine_ListActions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListActionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServer).ListActions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Engine_ListActions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServer).ListActions(ctx, req.(*ListActionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Engine_GetAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServer).GetAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Engine_GetAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServer).GetAction(ctx, req.(*GetActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Engine_ResolveAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EngineServer).ResolveAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Engine_ResolveAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EngineServer).ResolveAction(ctx, req.(*ResolveActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Engine_ServiceDesc is the grpc.ServiceDesc for Engine service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -359,12 +533,34 @@ var Engine_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "Speak",
 			Handler:    _Engine_Speak_Handler,
 		},
+		{
+			MethodName: "ForgetThread",
+			Handler:    _Engine_ForgetThread_Handler,
+		},
+		{
+			MethodName: "ListActions",
+			Handler:    _Engine_ListActions_Handler,
+		},
+		{
+			MethodName: "GetAction",
+			Handler:    _Engine_GetAction_Handler,
+		},
+		{
+			MethodName: "ResolveAction",
+			Handler:    _Engine_ResolveAction_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "StreamChat",
 			Handler:       _Engine_StreamChat_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "RunAgent",
+			Handler:       _Engine_RunAgent_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "nexalware/agentos/v1/engine.proto",

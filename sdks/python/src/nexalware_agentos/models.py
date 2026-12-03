@@ -181,7 +181,8 @@ def chat(
 
     Args:
         model: ``<provider>/<model>`` or a tier: ``nexalware/frontier``,
-            ``nexalware/standard`` or ``nexalware/small``.
+            ``nexalware/standard`` or ``nexalware/small``; ``nexalware/agent`` picks
+            models that are good at using tools.
         prompt: A user message, or the whole conversation so any model that takes
             over on fallback sees the same history. Messages may carry images.
         system: Instructions placed before the conversation.

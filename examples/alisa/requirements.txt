@@ -1,4 +1,4 @@
-nexalware-agentos>=0.1.0a3
+nexalware-agentos>=0.2.0a1
 numpy>=2.0
 onnxruntime>=1.20
 sounddevice>=0.5

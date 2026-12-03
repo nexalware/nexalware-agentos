@@ -35,6 +35,8 @@ type ChatInput struct {
 	Fallbacks      []string
 	AllowDowngrade bool
 	Labels         Labels
+	Tools          []ToolDef
+	RequirePrice   bool
 }
 
 // Result is a completed chat call.
@@ -51,12 +53,13 @@ type Result struct {
 type Service struct {
 	current   atomic.Pointer[routing]
 	streamMax time.Duration
+	sticky    *stickyVoices
 	log       *slog.Logger
 }
 
 // NewService creates the service.
 func NewService(router *Router, runner *Runner, streamMax time.Duration, log *slog.Logger) *Service {
-	s := &Service{streamMax: streamMax, log: log}
+	s := &Service{streamMax: streamMax, sticky: newStickyVoices(stickyIdle), log: log}
 	s.Swap(router, runner)
 	return s
 }
@@ -235,7 +238,13 @@ func (s *Service) plan(in ChatInput) (*routing, []Route, error) {
 		}
 	}
 	cfg := s.current.Load()
-	routes, err := cfg.router.Plan(in.Model, NeedsOf(in.Messages, in.MaxTokens, in.Stop), in.Fallbacks, in.AllowDowngrade)
+	needs := NeedsOf(in.Messages, in.MaxTokens, in.Stop)
+	needs.Tools = len(in.Tools) > 0
+	needs.Priced = in.RequirePrice
+	for _, t := range in.Tools {
+		needs.Tokens += int64(len(t.Name)+len(t.Description)+len(t.Parameters)) / charsPerToken
+	}
+	routes, err := cfg.router.Plan(in.Model, needs, in.Fallbacks, in.AllowDowngrade)
 	return cfg, routes, err
 }
 
@@ -247,6 +256,7 @@ func (s *Service) request(in ChatInput, route Route) Request {
 		MaxTokens:   in.MaxTokens,
 		Temperature: in.Temperature,
 		Stop:        in.Stop,
+		Tools:       in.Tools,
 	}
 }
 

@@ -182,17 +182,21 @@ func TestSpeechFallbackKeepsVoiceAndFormat(t *testing.T) {
 	cases := []struct {
 		name, model, voice, format string
 		voices                     []string
+		choices                    []VoiceChoice
 		want                       []string
 	}{
-		{"default voices", "", "", "wav", nil, []string{"alpha/tts:x", "beta/tts:y", "gamma/tts:z"}},
-		{"one voice", "", "y", "wav", nil, []string{"alpha/tts:y", "beta/tts:y"}},
-		{"one format", "", "", "mp3", nil, []string{"beta/tts:y"}},
-		{"named first", "gamma/tts", "", "wav", nil, []string{"gamma/tts:z", "alpha/tts:x", "beta/tts:y"}},
-		{"outside catalog", "beta/custom", "q", "wav", nil, []string{"beta/custom:q"}},
-		{"preferred voices", "", "", "wav", []string{"y", "z"}, []string{"alpha/tts:y", "beta/tts:y", "gamma/tts:z"}},
-		{"first preference each model has", "", "", "wav", []string{"z", "x"}, []string{"alpha/tts:x", "gamma/tts:z"}},
-		{"named model with preferences", "gamma/tts", "", "wav", []string{"x", "z"}, []string{"gamma/tts:z", "alpha/tts:x"}},
-		{"outside catalog takes the first preference", "beta/custom", "", "wav", []string{"q", "y"}, []string{"beta/custom:q", "alpha/tts:y", "beta/tts:y"}},
+		{"default voices", "", "", "wav", nil, nil, []string{"alpha/tts:x", "beta/tts:y", "gamma/tts:z"}},
+		{"one voice", "", "y", "wav", nil, nil, []string{"alpha/tts:y", "beta/tts:y"}},
+		{"one format", "", "", "mp3", nil, nil, []string{"beta/tts:y"}},
+		{"named first", "gamma/tts", "", "wav", nil, nil, []string{"gamma/tts:z", "alpha/tts:x", "beta/tts:y"}},
+		{"outside catalog", "beta/custom", "q", "wav", nil, nil, []string{"beta/custom:q"}},
+		{"preferred voices", "", "", "wav", []string{"y", "z"}, nil, []string{"alpha/tts:y", "beta/tts:y", "gamma/tts:z"}},
+		{"preference order wins", "", "", "wav", []string{"z", "x"}, nil, []string{"gamma/tts:z", "alpha/tts:x"}},
+		{"voices pinned to models", "", "", "wav", nil, []VoiceChoice{{Model: "gamma/tts", Voice: "z"}, {Model: "alpha/tts", Voice: "y"}}, []string{"gamma/tts:z", "alpha/tts:y"}},
+		{"pinned then any", "", "", "wav", nil, []VoiceChoice{{Model: "beta/tts", Voice: "y"}, {Voice: "x"}}, []string{"beta/tts:y", "alpha/tts:x"}},
+		{"unconfigured pinned model is skipped", "", "", "wav", nil, []VoiceChoice{{Model: "delta/tts", Voice: "q"}, {Voice: "z"}}, []string{"gamma/tts:z"}},
+		{"named model with preferences", "gamma/tts", "", "wav", []string{"x", "z"}, nil, []string{"gamma/tts:z", "alpha/tts:x"}},
+		{"outside catalog takes the first preference", "beta/custom", "", "wav", []string{"q", "y"}, nil, []string{"beta/custom:q", "alpha/tts:y", "beta/tts:y"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -201,7 +205,7 @@ func TestSpeechFallbackKeepsVoiceAndFormat(t *testing.T) {
 				all = append(all, &fakeAudio{fake: &fake{name: name, err: down}})
 			}
 			h := newHarness(t, audioCatalog(), providers(all[0], all[1], all[2]), 0)
-			_, err := h.service.Speak(context.Background(), SpeakInput{Model: c.model, Text: "hi", Voice: c.voice, Voices: c.voices, Format: c.format})
+			_, err := h.service.Speak(context.Background(), SpeakInput{Model: c.model, Text: "hi", Voice: c.voice, Voices: c.voices, Choices: c.choices, Format: c.format})
 			assertCode(t, err, CodeUnavailable)
 			var tried []string
 			for _, r := range h.usage() {
@@ -232,6 +236,9 @@ func TestSpeakRefusesBadInput(t *testing.T) {
 		{Text: "hi", Voices: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
 		{Text: "hi", Voices: []string{"x", "no spaces"}},
 		{Text: "hi", Model: "alpha/tts", Voices: []string{"q", "z"}},
+		{Text: "hi", Voices: []string{"x"}, Choices: []VoiceChoice{{Voice: "y"}}},
+		{Text: "hi", Choices: []VoiceChoice{{Model: "alpha/tts", Voice: "z"}}},
+		{Text: "hi", Choices: []VoiceChoice{{Model: "beta/tts", Voice: "y"}}, Format: "flac"},
 	} {
 		_, err := h.service.Speak(context.Background(), in)
 		assertCode(t, err, CodeInvalidRequest)
@@ -295,5 +302,63 @@ func TestSpeechSwitchesVoiceWhenRateLimitedAndSaysHowLongToWait(t *testing.T) {
 	}
 	if retry == nil || retry.GetRetryDelay().AsDuration() != e.RetryAfter || !strings.Contains(st.Message(), "try again in 40s") {
 		t.Fatalf("status = %v %v", st.Message(), st.Details())
+	}
+}
+
+func TestNamedVoicesExpandInOrder(t *testing.T) {
+	var all []*fakeAudio
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		all = append(all, &fakeAudio{fake: &fake{name: name, err: down}})
+	}
+	h := newHarness(t, audioCatalog(), providers(all[0], all[1], all[2]), 0)
+	h.service.current.Load().router.WithVoices(map[string][]VoiceChoice{
+		"alisa": {{Model: "gamma/tts", Voice: "z"}, {Voice: "x"}},
+	})
+
+	_, err := h.service.Speak(context.Background(), SpeakInput{Text: "hi", Voice: "alisa"})
+
+	assertCode(t, err, CodeUnavailable)
+	var tried []string
+	for _, r := range h.usage() {
+		tried = append(tried, fmt.Sprint(r["model"], ":", r["voice"]))
+	}
+	if strings.Join(tried, ",") != "gamma/tts:z,alpha/tts:x" {
+		t.Fatalf("tried %v", tried)
+	}
+}
+
+func TestConversationKeepsTheVoiceItSwitchedTo(t *testing.T) {
+	alpha := &fakeAudio{fake: &fake{name: "alpha", err: down}}
+	gamma := &fakeAudio{fake: &fake{name: "gamma"}}
+	h := newHarness(t, audioCatalog(), providers(alpha, gamma), 0)
+	now := time.Now()
+	h.service.sticky.now = func() time.Time { return now }
+	speak := func(thread string) SpeakResult {
+		t.Helper()
+		res, err := h.service.Speak(context.Background(), SpeakInput{
+			Text: "hi", Voices: []string{"x", "z"}, Labels: Labels{Thread: thread},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	if res := speak("t1"); res.Voice != "z" || !res.Fallback {
+		t.Fatalf("first reply = %+v", res)
+	}
+	alpha.err = nil
+	if res := speak("t1"); res.Voice != "z" || !res.Fallback {
+		t.Fatalf("the conversation changed voice back: %+v", res)
+	}
+	if res := speak("t2"); res.Voice != "x" || res.Fallback {
+		t.Fatalf("another conversation = %+v", res)
+	}
+	if res := speak(""); res.Voice != "x" {
+		t.Fatalf("a call without a conversation = %+v", res)
+	}
+	now = now.Add(stickyIdle)
+	if res := speak("t1"); res.Voice != "x" || res.Fallback {
+		t.Fatalf("after an idle hour = %+v", res)
 	}
 }

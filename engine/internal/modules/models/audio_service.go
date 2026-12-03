@@ -26,14 +26,21 @@ type TranscribeResult struct {
 }
 
 // SpeakInput is one text-to-speech request; an empty Model means SpeechAlias, no voice
-// each model's default voice, and an empty Format wav. Voices lists preferences in order.
+// each model's default voice, and an empty Format wav. Voices and Choices list preferences in order.
 type SpeakInput struct {
-	Model  string
-	Text   string
-	Voice  string
-	Voices []string
-	Format string
-	Labels Labels
+	Model   string
+	Text    string
+	Voice   string
+	Voices  []string
+	Choices []VoiceChoice
+	Format  string
+	Labels  Labels
+}
+
+// VoiceChoice is one wanted voice; an empty Model means any speech model that has it.
+type VoiceChoice struct {
+	Model string
+	Voice string
 }
 
 // SpeakResult is completed speech.
@@ -88,28 +95,46 @@ func (s *Service) Transcribe(ctx context.Context, in TranscribeInput) (Transcrib
 // Speak turns text into audio; a fallback model is used only if it has a wanted voice and the format.
 func (s *Service) Speak(ctx context.Context, in SpeakInput) (SpeakResult, error) {
 	in.Format = orDefault(in.Format, "wav")
-	wanted := in.Voices
-	if len(wanted) == 0 && in.Voice != "" {
-		wanted = []string{in.Voice}
+	wanted := in.Choices
+	for _, v := range in.Voices {
+		wanted = append(wanted, VoiceChoice{Voice: v})
+	}
+	if in.Voice != "" {
+		wanted = append(wanted, VoiceChoice{Voice: in.Voice})
+	}
+	given := 0
+	for _, set := range []bool{in.Voice != "", len(in.Voices) > 0, len(in.Choices) > 0} {
+		if set {
+			given++
+		}
 	}
 	switch {
 	case strings.TrimSpace(in.Text) == "":
 		return SpeakResult{}, invalidRequest("text is required")
 	case utf8.RuneCountInString(in.Text) > MaxSpeechChars:
 		return SpeakResult{}, invalidRequest("text must be at most %d characters", MaxSpeechChars)
-	case in.Voice != "" && len(in.Voices) > 0:
-		return SpeakResult{}, invalidRequest("send voice or voices, not both")
+	case given > 1:
+		return SpeakResult{}, invalidRequest("send one of voice, voices or choices")
 	case len(wanted) > MaxVoicePreferences:
-		return SpeakResult{}, invalidRequest("voices must list at most %d voices", MaxVoicePreferences)
+		return SpeakResult{}, invalidRequest("list at most %d voices", MaxVoicePreferences)
 	case !slices.Contains(SpeechFormats, in.Format):
 		return SpeakResult{}, invalidRequest("format must be one of %s", strings.Join(SpeechFormats, ", "))
 	}
-	for _, v := range wanted {
-		if !voicePattern.MatchString(v) {
+	for _, c := range wanted {
+		if !voicePattern.MatchString(c.Voice) {
 			return SpeakResult{}, invalidRequest("voice must be 1-64 letters, digits, - or _")
 		}
 	}
 	cfg := s.current.Load()
+	wanted = cfg.router.expandNamed(wanted)
+	thread := in.Labels.Thread
+	kept, keeping := VoiceChoice{}, false
+	if thread != "" && in.Model == "" {
+		if c, ok := s.sticky.get(thread); ok && (len(wanted) == 0 || wants(wanted, c)) {
+			kept, keeping = c, true
+			wanted = append([]VoiceChoice{c}, wanted...)
+		}
+	}
 	routes, voices, err := cfg.router.speechRoutes(orDefault(in.Model, SpeechAlias), wanted, in.Format)
 	if err != nil {
 		return SpeakResult{}, err
@@ -129,13 +154,21 @@ func (s *Service) Speak(ctx context.Context, in SpeakInput) (SpeakResult, error)
 		return SpeakResult{}, err
 	}
 	route := routes[index]
+	chosen := VoiceChoice{Model: route.Model, Voice: voices[route.Model]}
+	switched := index > 0 || (keeping && chosen == kept)
+	if thread != "" && switched {
+		s.sticky.set(thread, chosen)
+	}
+	if index > 0 {
+		s.log.Info("voice switched", "id", id, "thread", thread, "model", chosen.Model, "voice", chosen.Voice)
+	}
 	return SpeakResult{
 		ID:       id,
 		Model:    route.Model,
 		Provider: route.Provider.Name(),
 		Voice:    voices[route.Model],
 		Speech:   out,
-		Fallback: index > 0,
+		Fallback: switched,
 	}, nil
 }
 
@@ -168,57 +201,74 @@ func (r *Router) transcriptionRoutes(model string) ([]Route, error) {
 	return r.audioRoutes(names, r.CanTranscribe, "transcribe audio")
 }
 
-// speechRoutes lists the models to try and the voice each one uses.
-func (r *Router) speechRoutes(model string, wanted []string, format string) ([]Route, map[string]string, error) {
+// speechRoutes lists the models to try, in the caller's order of preference, and the voice each one uses.
+func (r *Router) speechRoutes(model string, wanted []VoiceChoice, format string) ([]Route, map[string]string, error) {
 	var names []string
 	voices := map[string]string{}
+	add := func(name, voice string) {
+		if _, chosen := voices[name]; !chosen {
+			names = append(names, name)
+			voices[name] = voice
+		}
+	}
 	if model != SpeechAlias {
 		if providerOf(model) == AliasProvider {
 			return nil, nil, modelNotFound("unknown alias %q; use %s", model, SpeechAlias)
 		}
-		entry, known := r.catalog.speechModel(model)
-		switch {
-		case !known && len(wanted) == 0:
-			return nil, nil, invalidRequest("model %q is not in the catalog; name a voice", model)
-		case !known:
-			voices[model] = wanted[0]
-		case !slices.Contains(entry.Formats, format):
-			return nil, nil, invalidRequest("model %q cannot return %s", model, format)
-		default:
-			voice, ok := pickVoice(entry, wanted)
-			if !ok {
-				return nil, nil, invalidRequest("model %q has none of the voices %s", model, strings.Join(wanted, ", "))
-			}
-			voices[model] = voice
+		voice, err := r.voiceFor(model, wanted, format)
+		if err != nil {
+			return nil, nil, err
 		}
-		names = append(names, model)
+		add(model, voice)
 	}
-	for _, m := range r.catalog.Speech {
-		if _, chosen := voices[m.Model]; chosen || !slices.Contains(m.Formats, format) || !r.CanSpeak(m.Model) {
+	if len(wanted) == 0 {
+		for _, m := range r.catalog.Speech {
+			if slices.Contains(m.Formats, format) && r.CanSpeak(m.Model) {
+				add(m.Model, m.Voices[0])
+			}
+		}
+	}
+	for _, c := range wanted {
+		if c.Model != "" {
+			entry, known := r.catalog.speechModel(c.Model)
+			switch {
+			case known && !slices.Contains(entry.Voices, c.Voice):
+				return nil, nil, invalidRequest("model %q has no voice %q", c.Model, c.Voice)
+			case known && !slices.Contains(entry.Formats, format):
+				return nil, nil, invalidRequest("model %q cannot return %s", c.Model, format)
+			case r.CanSpeak(c.Model):
+				add(c.Model, c.Voice)
+			}
 			continue
 		}
-		voice, ok := pickVoice(m, wanted)
-		if !ok {
-			continue
+		for _, m := range r.catalog.Speech {
+			if slices.Contains(m.Voices, c.Voice) && slices.Contains(m.Formats, format) && r.CanSpeak(m.Model) {
+				add(m.Model, c.Voice)
+			}
 		}
-		names = append(names, m.Model)
-		voices[m.Model] = voice
 	}
 	routes, err := r.audioRoutes(names, r.CanSpeak, "synthesize speech")
 	return routes, voices, err
 }
 
-// pickVoice returns the first wanted voice a model offers, or its default when none is wanted.
-func pickVoice(m AudioModel, wanted []string) (string, bool) {
-	if len(wanted) == 0 {
-		return m.Voices[0], true
+// voiceFor picks the voice for a model the caller named: the first wanted voice it offers.
+func (r *Router) voiceFor(model string, wanted []VoiceChoice, format string) (string, error) {
+	entry, known := r.catalog.speechModel(model)
+	if known && !slices.Contains(entry.Formats, format) {
+		return "", invalidRequest("model %q cannot return %s", model, format)
 	}
-	for _, v := range wanted {
-		if slices.Contains(m.Voices, v) {
-			return v, true
+	if len(wanted) == 0 {
+		if !known {
+			return "", invalidRequest("model %q is not in the catalog; name a voice", model)
+		}
+		return entry.Voices[0], nil
+	}
+	for _, c := range wanted {
+		if (c.Model == "" || c.Model == model) && (!known || slices.Contains(entry.Voices, c.Voice)) {
+			return c.Voice, nil
 		}
 	}
-	return "", false
+	return "", invalidRequest("model %q has none of the wanted voices", model)
 }
 
 // audioRoutes resolves model names to providers able to do the job, once each.
@@ -257,4 +307,24 @@ func orDefault(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// expandNamed replaces each voice the owner named in nexalware.toml with its voices.
+func (r *Router) expandNamed(wanted []VoiceChoice) []VoiceChoice {
+	out := make([]VoiceChoice, 0, len(wanted))
+	for _, c := range wanted {
+		if named, ok := r.voices[c.Voice]; ok && c.Model == "" {
+			out = append(out, named...)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// wants reports whether a voice is among the wanted ones.
+func wants(wanted []VoiceChoice, c VoiceChoice) bool {
+	return slices.ContainsFunc(wanted, func(w VoiceChoice) bool {
+		return w.Voice == c.Voice && (w.Model == "" || w.Model == c.Model)
+	})
 }

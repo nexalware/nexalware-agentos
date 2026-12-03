@@ -13,6 +13,7 @@ var openAIFinishReasons = map[string]FinishReason{
 	"stop":           FinishStop,
 	"length":         FinishLength,
 	"content_filter": FinishContentFilter,
+	"tool_calls":     FinishToolCalls,
 }
 
 // OpenAI is the adapter for the Chat Completions format, used by many providers.
@@ -58,9 +59,18 @@ func (p *OpenAI) Complete(ctx context.Context, req Request) (Completion, error) 
 		return Completion{}, providerError(CodeBadResponse, p.name, "provider returned an invalid response", 0, err)
 	}
 	choice := parsed.Choices[0]
+	calls := make([]ToolCall, 0, len(choice.Message.ToolCalls))
+	for _, c := range choice.Message.ToolCalls {
+		calls = append(calls, ToolCall{ID: c.ID, Name: c.Function.Name, Arguments: c.Function.Arguments})
+	}
+	calls, err = checkToolCalls(p.name, calls)
+	if err != nil {
+		return Completion{}, err
+	}
 	return Completion{
 		Text:         deref(choice.Message.Content),
-		FinishReason: openAIFinish(deref(choice.FinishReason)),
+		ToolCalls:    calls,
+		FinishReason: withToolCalls(openAIFinish(deref(choice.FinishReason)), calls),
 		Usage:        parsed.Usage.normalised(),
 		ResponseID:   boundedID(parsed.ID),
 		Model:        boundedID(parsed.Model),
@@ -75,6 +85,7 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Event, error
 		payload["stream_options"] = map[string]any{"include_usage": true}
 		var finish, responseID, model string
 		var usage *openAIUsage
+		var calls streamedCalls
 		for data, err := range streamSSE(ctx, p.client, p.name, p.endpoint, p.headers, payload) {
 			if err != nil {
 				yield(Event{}, err)
@@ -100,14 +111,26 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Event, error
 			if text := deref(choice.Delta.Content); text != "" && !yield(Event{Text: text}, nil) {
 				return
 			}
+			for _, c := range choice.Delta.ToolCalls {
+				if err := calls.add(p.name, c.Index, c.ID, c.Function.Name, c.Function.Arguments); err != nil {
+					yield(Event{}, err)
+					return
+				}
+			}
 			finish = firstNonEmpty(deref(choice.FinishReason), finish)
 		}
 		if finish == "" {
 			yield(Event{}, providerError(CodeBadResponse, p.name, "provider stream ended early", 0, nil))
 			return
 		}
+		done, err := checkToolCalls(p.name, calls.list())
+		if err != nil {
+			yield(Event{}, err)
+			return
+		}
 		yield(Event{End: &Completion{
-			FinishReason: openAIFinish(finish),
+			ToolCalls:    done,
+			FinishReason: withToolCalls(openAIFinish(finish), done),
 			Usage:        usage.normalised(),
 			ResponseID:   boundedID(responseID),
 			Model:        boundedID(model),
@@ -119,9 +142,18 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Event, error
 func (p *OpenAI) payload(req Request) map[string]any {
 	messages := make([]map[string]any, 0, len(req.Messages))
 	for _, m := range req.Messages {
-		messages = append(messages, map[string]any{"role": string(m.Role), "content": openAIContent(m)})
+		messages = append(messages, openAIMessage(m))
 	}
 	payload := map[string]any{"model": req.Model, "messages": messages}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			tools = append(tools, map[string]any{"type": "function", "function": map[string]any{
+				"name": t.Name, "description": t.Description, "parameters": t.Parameters,
+			}})
+		}
+		payload["tools"] = tools
+	}
 	if req.MaxTokens != nil {
 		payload[p.maxTokensField] = *req.MaxTokens
 	}
@@ -132,6 +164,28 @@ func (p *OpenAI) payload(req Request) map[string]any {
 		payload["stop"] = req.Stop
 	}
 	return payload
+}
+
+// openAIMessage converts one message, including tool calls and tool results.
+func openAIMessage(m Message) map[string]any {
+	if m.Role == RoleTool {
+		return map[string]any{"role": "tool", "tool_call_id": m.ToolCallID, "content": m.Text()}
+	}
+	message := map[string]any{"role": string(m.Role), "content": openAIContent(m)}
+	if len(m.ToolCalls) == 0 {
+		return message
+	}
+	calls := make([]map[string]any, 0, len(m.ToolCalls))
+	for _, c := range m.ToolCalls {
+		calls = append(calls, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{
+			"name": c.Name, "arguments": c.Arguments,
+		}})
+	}
+	message["tool_calls"] = calls
+	if m.Text() == "" {
+		message["content"] = nil
+	}
+	return message
 }
 
 // openAIContent sends text-only messages as a string, others as text and image parts.
@@ -186,7 +240,8 @@ type openAIResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content *string `json:"content"`
+			Content   *string          `json:"content"`
+			ToolCalls []openAIToolCall `json:"tool_calls"`
 		} `json:"message"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
@@ -206,11 +261,28 @@ type openAIChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
-			Content *string `json:"content"`
+			Content   *string `json:"content"`
+			ToolCalls []struct {
+				Index    int            `json:"index"`
+				ID       string         `json:"id"`
+				Function openAIFunction `json:"function"`
+			} `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *openAIUsage `json:"usage"`
+}
+
+// openAIToolCall is one tool call in a reply.
+type openAIToolCall struct {
+	ID       string         `json:"id"`
+	Function openAIFunction `json:"function"`
+}
+
+// openAIFunction is a tool call's name and JSON arguments; streams send them in pieces.
+type openAIFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 // deref returns the pointed-to value, or the zero value for nil.

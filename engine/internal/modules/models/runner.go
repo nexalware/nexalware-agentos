@@ -84,6 +84,8 @@ func skipError(provider, reason string, wait time.Duration) *Error {
 		return providerError(CodeRateLimited, provider, "provider rate limit reached", wait, nil)
 	case SkipNotReady:
 		return providerError(CodeUpstreamNotFound, provider, "model is not ready yet", 0, nil)
+	case SkipNotOffered:
+		return providerError(CodeUpstreamNotFound, provider, notOfferedMessage, wait, nil)
 	}
 	return providerError(CodeUnavailable, provider, "provider is failing; calls paused", wait, nil)
 }

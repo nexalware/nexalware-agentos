@@ -2,13 +2,14 @@ VERSION ?= 0.1.0-dev
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help build test check proto proto-check proto-baseline run
+.PHONY: help build test check live proto proto-check proto-baseline run
 
 help:
 	@printf '%s\n' \
 	  'make build           build bin/nexalware-engine and bin/nexalware' \
 	  'make test            run all tests with the race detector' \
 	  'make check           protocol checks, gofmt, go vet and tests' \
+	  'make live            call real providers with the keys in the environment; costs a little' \
 	  'make proto           regenerate Go code from ../proto' \
 	  'make proto-check     lint the protocol and refuse changes that break SDKs' \
 	  'make proto-baseline  record the protocol as released; run only when releasing' \
@@ -24,6 +25,10 @@ check: proto-check
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo 'run gofmt -w .' && exit 1)
 	go vet ./...
 	go test -race ./...
+
+live:
+	go vet -tags live ./...
+	go test -tags live -run Live -count=1 -v -timeout 30m . ./internal/modules/models/ ./internal/modules/agents/
 
 proto:
 	protoc --proto_path=../proto \
