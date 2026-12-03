@@ -3,6 +3,8 @@ package models
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -92,6 +94,7 @@ func (s *rpc) Speak(ctx context.Context, req *agentosv1.SpeakRequest) (*agentosv
 		Model:  req.GetModel(),
 		Text:   req.GetText(),
 		Voice:  req.GetVoice(),
+		Voices: req.GetVoices(),
 		Format: req.GetFormat(),
 		Labels: protoLabels(req.GetLabels()),
 	})
@@ -297,6 +300,11 @@ func toStatus(err error) error {
 		code, known := grpcCodes[e.Code]
 		if !known {
 			code = codes.Internal
+		}
+		if e.RetryAfter > 0 {
+			wait := e.RetryAfter.Round(time.Second)
+			message := fmt.Sprintf("%s; try again in %s", e.Error(), max(wait, time.Second))
+			return transport.ErrorRetry(code, string(e.Code), message, e.RetryAfter)
 		}
 		return transport.Error(code, string(e.Code), e.Error())
 	}

@@ -237,12 +237,14 @@ message TranscribeResponse {
 //   text: 1 to 4000 characters.
 //   voice: Empty uses each model's default voice.
 //   format: "wav", "mp3", "flac" or "ogg"; empty means "wav".
+//   voices: Voices in order of preference, at most 8; each model uses the first it offers. Replaces voice.
 message SpeakRequest {
   string model = 1;
   string text = 2;
   string voice = 3;
   string format = 4;
   CallLabels labels = 5;
+  repeated string voices = 6;
 }
 
 // SpeakResponse is spoken audio.

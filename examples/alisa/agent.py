@@ -35,8 +35,10 @@ SMOOTHING = 8
 SILENCE_SECONDS = 0.8
 MAX_SECONDS = 30
 SPEECH_CHUNK = 190
+VOICE_RETRY_SECONDS = 5
+VOICE_WAIT_SECONDS = 70
 CHAT_MODEL = "nexalware/standard"
-VOICE = "diana"
+VOICE = ["diana", "nova"]
 VAD_MODEL = Path(__file__).parent / "models" / "silero_vad.onnx"
 VAD_URL = "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
 SCREEN_SIDE = 1600
@@ -246,16 +248,50 @@ def play(wav: bytes) -> None:
     sd.wait()
 
 
+def speak_part(text: str) -> bytes:
+    """Make audio for one part, waiting as long as the engine says when every voice is busy."""
+    waited = 0.0
+    while True:
+        try:
+            return audio.speak(text, voice=VOICE).audio
+        except NexalwareError as err:
+            pause = err.retry_after or VOICE_RETRY_SECONDS
+            if err.code != "upstream_rate_limited" or waited + pause > VOICE_WAIT_SECONDS:
+                raise
+        status(f"The voice provider asked Alisa to slow down; she continues in {pause:.0f}s...")
+        time.sleep(pause)
+        waited += pause
+
+
 def say(text: str) -> None:
     """Speak text, making the next part while the current one plays."""
     parts = chunks(text)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        pending = [pool.submit(audio.speak, part, voice=VOICE) for part in parts[:2]]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        upcoming = pool.submit(speak_part, parts[0])
         for i in range(len(parts)):
-            speech = pending[i].result()
-            if i + 2 < len(parts):
-                pending.append(pool.submit(audio.speak, parts[i + 2], voice=VOICE))
-            play(speech.audio)
+            clip = upcoming.result()
+            if i + 1 < len(parts):
+                upcoming = pool.submit(speak_part, parts[i + 1])
+            status("Alisa is speaking...")
+            play(clip)
+
+
+def speak_reply(reply: str, mode: str) -> None:
+    """Speak the whole reply, showing it as text if the voice cannot be made."""
+    try:
+        say(reply)
+    except NexalwareError as err:
+        if err.code == "upstream_rate_limited":
+            wait = " for now"
+            if err.retry_after:
+                minutes = err.retry_after / 60
+                wait = f" for about {minutes:.0f} minutes" if minutes >= 2 else f" for about {err.retry_after:.0f} seconds"
+            status(f"Voice unavailable{wait}: every voice provider's limit is used up. Add OPENAI_API_KEY\n")
+            status("to .env for a second voice. Alisa will try her voice again on the next answer.\n")
+        else:
+            status(f"Could not speak: {err}\n")
+        if mode == "voice":
+            status(f"Alisa: {reply}\n")
 
 
 def main() -> None:
@@ -320,10 +356,7 @@ def main() -> None:
             status(f"Alisa: {reply}\n")
         if mode in ("voice", "both"):
             status("Alisa is speaking...")
-            try:
-                say(reply)
-            except NexalwareError as err:
-                status(f"Could not speak: {err}\nAlisa: {reply}\n")
+            speak_reply(reply, mode)
         spoke = time.monotonic() - began - thought
         timing = f"thought for {thought:.1f}s" + (f", spoke for {spoke:.1f}s" if mode != "text" else "")
         status(f"({timing})\n\n")

@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // ProtocolVersion is the protocol this engine speaks.
@@ -34,6 +36,17 @@ const maxSocketPath = 103
 func Error(code codes.Code, reason, message string) error {
 	st := status.New(code, message)
 	if withInfo, err := st.WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: ErrorDomain}); err == nil {
+		return withInfo.Err()
+	}
+	return st.Err()
+}
+
+// ErrorRetry builds an Error that also tells the caller how long to wait before retrying.
+func ErrorRetry(code codes.Code, reason, message string, after time.Duration) error {
+	st := status.New(code, message)
+	info := &errdetails.ErrorInfo{Reason: reason, Domain: ErrorDomain}
+	retry := &errdetails.RetryInfo{RetryDelay: durationpb.New(after)}
+	if withInfo, err := st.WithDetails(info, retry); err == nil {
 		return withInfo.Err()
 	}
 	return st.Err()

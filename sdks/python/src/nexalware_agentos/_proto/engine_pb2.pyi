@@ -250,18 +250,20 @@ class TranscribeResponse(_message.Message):
     def __init__(self, id: _Optional[str] = ..., model: _Optional[str] = ..., provider: _Optional[str] = ..., text: _Optional[str] = ..., language: _Optional[str] = ..., duration_seconds: _Optional[float] = ..., fallback: _Optional[bool] = ...) -> None: ...
 
 class SpeakRequest(_message.Message):
-    __slots__ = ("model", "text", "voice", "format", "labels")
+    __slots__ = ("model", "text", "voice", "format", "labels", "voices")
     MODEL_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     VOICE_FIELD_NUMBER: _ClassVar[int]
     FORMAT_FIELD_NUMBER: _ClassVar[int]
     LABELS_FIELD_NUMBER: _ClassVar[int]
+    VOICES_FIELD_NUMBER: _ClassVar[int]
     model: str
     text: str
     voice: str
     format: str
     labels: CallLabels
-    def __init__(self, model: _Optional[str] = ..., text: _Optional[str] = ..., voice: _Optional[str] = ..., format: _Optional[str] = ..., labels: _Optional[_Union[CallLabels, _Mapping]] = ...) -> None: ...
+    voices: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, model: _Optional[str] = ..., text: _Optional[str] = ..., voice: _Optional[str] = ..., format: _Optional[str] = ..., labels: _Optional[_Union[CallLabels, _Mapping]] = ..., voices: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SpeakResponse(_message.Message):
     __slots__ = ("id", "model", "provider", "voice", "audio", "media_type", "fallback")

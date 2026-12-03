@@ -25,12 +25,13 @@ type TranscribeResult struct {
 	Fallback      bool
 }
 
-// SpeakInput is one text-to-speech request; an empty Model means SpeechAlias, an empty
-// Voice each model's default voice, and an empty Format wav.
+// SpeakInput is one text-to-speech request; an empty Model means SpeechAlias, no voice
+// each model's default voice, and an empty Format wav. Voices lists preferences in order.
 type SpeakInput struct {
 	Model  string
 	Text   string
 	Voice  string
+	Voices []string
 	Format string
 	Labels Labels
 }
@@ -84,21 +85,32 @@ func (s *Service) Transcribe(ctx context.Context, in TranscribeInput) (Transcrib
 	}, nil
 }
 
-// Speak turns text into audio; a fallback model is used only if it has the voice and format.
+// Speak turns text into audio; a fallback model is used only if it has a wanted voice and the format.
 func (s *Service) Speak(ctx context.Context, in SpeakInput) (SpeakResult, error) {
 	in.Format = orDefault(in.Format, "wav")
+	wanted := in.Voices
+	if len(wanted) == 0 && in.Voice != "" {
+		wanted = []string{in.Voice}
+	}
 	switch {
 	case strings.TrimSpace(in.Text) == "":
 		return SpeakResult{}, invalidRequest("text is required")
 	case utf8.RuneCountInString(in.Text) > MaxSpeechChars:
 		return SpeakResult{}, invalidRequest("text must be at most %d characters", MaxSpeechChars)
-	case in.Voice != "" && !voicePattern.MatchString(in.Voice):
-		return SpeakResult{}, invalidRequest("voice must be 1-64 letters, digits, - or _")
+	case in.Voice != "" && len(in.Voices) > 0:
+		return SpeakResult{}, invalidRequest("send voice or voices, not both")
+	case len(wanted) > MaxVoicePreferences:
+		return SpeakResult{}, invalidRequest("voices must list at most %d voices", MaxVoicePreferences)
 	case !slices.Contains(SpeechFormats, in.Format):
 		return SpeakResult{}, invalidRequest("format must be one of %s", strings.Join(SpeechFormats, ", "))
 	}
+	for _, v := range wanted {
+		if !voicePattern.MatchString(v) {
+			return SpeakResult{}, invalidRequest("voice must be 1-64 letters, digits, - or _")
+		}
+	}
 	cfg := s.current.Load()
-	routes, voices, err := cfg.router.speechRoutes(orDefault(in.Model, SpeechAlias), in.Voice, in.Format)
+	routes, voices, err := cfg.router.speechRoutes(orDefault(in.Model, SpeechAlias), wanted, in.Format)
 	if err != nil {
 		return SpeakResult{}, err
 	}
@@ -157,7 +169,7 @@ func (r *Router) transcriptionRoutes(model string) ([]Route, error) {
 }
 
 // speechRoutes lists the models to try and the voice each one uses.
-func (r *Router) speechRoutes(model, voice, format string) ([]Route, map[string]string, error) {
+func (r *Router) speechRoutes(model string, wanted []string, format string) ([]Route, map[string]string, error) {
 	var names []string
 	voices := map[string]string{}
 	if model != SpeechAlias {
@@ -166,29 +178,47 @@ func (r *Router) speechRoutes(model, voice, format string) ([]Route, map[string]
 		}
 		entry, known := r.catalog.speechModel(model)
 		switch {
-		case !known && voice == "":
+		case !known && len(wanted) == 0:
 			return nil, nil, invalidRequest("model %q is not in the catalog; name a voice", model)
-		case known && !slices.Contains(entry.Formats, format):
+		case !known:
+			voices[model] = wanted[0]
+		case !slices.Contains(entry.Formats, format):
 			return nil, nil, invalidRequest("model %q cannot return %s", model, format)
-		case known && voice != "" && !slices.Contains(entry.Voices, voice):
-			return nil, nil, invalidRequest("model %q has no voice %q", model, voice)
+		default:
+			voice, ok := pickVoice(entry, wanted)
+			if !ok {
+				return nil, nil, invalidRequest("model %q has none of the voices %s", model, strings.Join(wanted, ", "))
+			}
+			voices[model] = voice
 		}
 		names = append(names, model)
-		voices[model] = voice
-		if voice == "" {
-			voices[model] = entry.Voices[0]
-		}
 	}
 	for _, m := range r.catalog.Speech {
-		fits := slices.Contains(m.Formats, format) && (voice == "" || slices.Contains(m.Voices, voice))
-		if _, chosen := voices[m.Model]; chosen || !fits || !r.CanSpeak(m.Model) {
+		if _, chosen := voices[m.Model]; chosen || !slices.Contains(m.Formats, format) || !r.CanSpeak(m.Model) {
+			continue
+		}
+		voice, ok := pickVoice(m, wanted)
+		if !ok {
 			continue
 		}
 		names = append(names, m.Model)
-		voices[m.Model] = orDefault(voice, m.Voices[0])
+		voices[m.Model] = voice
 	}
 	routes, err := r.audioRoutes(names, r.CanSpeak, "synthesize speech")
 	return routes, voices, err
+}
+
+// pickVoice returns the first wanted voice a model offers, or its default when none is wanted.
+func pickVoice(m AudioModel, wanted []string) (string, bool) {
+	if len(wanted) == 0 {
+		return m.Voices[0], true
+	}
+	for _, v := range wanted {
+		if slices.Contains(m.Voices, v) {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // audioRoutes resolves model names to providers able to do the job, once each.

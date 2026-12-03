@@ -80,6 +80,20 @@ func (h *Health) SkipReason(provider, model string) string {
 	return ""
 }
 
+// Wait returns how long a rate-limit pause or open circuit still skips a model; 0 if neither.
+func (h *Health) Wait(provider, model string) time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	if until, ok := h.paused[model]; ok && now.Before(until) {
+		return until.Sub(now)
+	}
+	if c := h.circuits[provider]; c != nil && now.Before(c.openUntil) {
+		return c.openUntil.Sub(now)
+	}
+	return 0
+}
+
 // RecordSuccess closes the provider's circuit and forgets its faults.
 func (h *Health) RecordSuccess(provider string) {
 	h.mu.Lock()

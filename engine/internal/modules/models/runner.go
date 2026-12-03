@@ -39,7 +39,7 @@ func run[T any](ctx context.Context, r *Runner, routes []Route, call attempt[T])
 				"to_provider", name, "to_model", route.Model, "reason", reason)
 		}
 		if skip := r.health.SkipReason(name, route.Model); skip != "" {
-			fromProvider, reason, lastErr = name, skip, skipError(name, skip)
+			fromProvider, reason, lastErr = name, skip, skipError(name, skip, r.health.Wait(name, route.Model))
 			continue
 		}
 
@@ -78,14 +78,14 @@ func run[T any](ctx context.Context, r *Runner, routes []Route, call attempt[T])
 }
 
 // skipError is the error a caller sees when the last candidate was skipped.
-func skipError(provider, reason string) *Error {
+func skipError(provider, reason string, wait time.Duration) *Error {
 	switch reason {
 	case SkipRateLimited:
-		return providerError(CodeRateLimited, provider, "provider rate limit reached", 0, nil)
+		return providerError(CodeRateLimited, provider, "provider rate limit reached", wait, nil)
 	case SkipNotReady:
 		return providerError(CodeUpstreamNotFound, provider, "model is not ready yet", 0, nil)
 	}
-	return providerError(CodeUnavailable, provider, "provider is failing; calls paused", 0, nil)
+	return providerError(CodeUnavailable, provider, "provider is failing; calls paused", wait, nil)
 }
 
 // earliest returns the earlier of two times.

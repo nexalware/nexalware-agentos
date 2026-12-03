@@ -8,6 +8,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/status"
 )
 
 var wavHeader = []byte("RIFF\x24\x00\x00\x00WAVEfmt ")
@@ -177,13 +181,18 @@ func TestTranscriptionRouteErrors(t *testing.T) {
 func TestSpeechFallbackKeepsVoiceAndFormat(t *testing.T) {
 	cases := []struct {
 		name, model, voice, format string
+		voices                     []string
 		want                       []string
 	}{
-		{"default voices", "", "", "wav", []string{"alpha/tts:x", "beta/tts:y", "gamma/tts:z"}},
-		{"one voice", "", "y", "wav", []string{"alpha/tts:y", "beta/tts:y"}},
-		{"one format", "", "", "mp3", []string{"beta/tts:y"}},
-		{"named first", "gamma/tts", "", "wav", []string{"gamma/tts:z", "alpha/tts:x", "beta/tts:y"}},
-		{"outside catalog", "beta/custom", "q", "wav", []string{"beta/custom:q"}},
+		{"default voices", "", "", "wav", nil, []string{"alpha/tts:x", "beta/tts:y", "gamma/tts:z"}},
+		{"one voice", "", "y", "wav", nil, []string{"alpha/tts:y", "beta/tts:y"}},
+		{"one format", "", "", "mp3", nil, []string{"beta/tts:y"}},
+		{"named first", "gamma/tts", "", "wav", nil, []string{"gamma/tts:z", "alpha/tts:x", "beta/tts:y"}},
+		{"outside catalog", "beta/custom", "q", "wav", nil, []string{"beta/custom:q"}},
+		{"preferred voices", "", "", "wav", []string{"y", "z"}, []string{"alpha/tts:y", "beta/tts:y", "gamma/tts:z"}},
+		{"first preference each model has", "", "", "wav", []string{"z", "x"}, []string{"alpha/tts:x", "gamma/tts:z"}},
+		{"named model with preferences", "gamma/tts", "", "wav", []string{"x", "z"}, []string{"gamma/tts:z", "alpha/tts:x"}},
+		{"outside catalog takes the first preference", "beta/custom", "", "wav", []string{"q", "y"}, []string{"beta/custom:q", "alpha/tts:y", "beta/tts:y"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -192,7 +201,7 @@ func TestSpeechFallbackKeepsVoiceAndFormat(t *testing.T) {
 				all = append(all, &fakeAudio{fake: &fake{name: name, err: down}})
 			}
 			h := newHarness(t, audioCatalog(), providers(all[0], all[1], all[2]), 0)
-			_, err := h.service.Speak(context.Background(), SpeakInput{Model: c.model, Text: "hi", Voice: c.voice, Format: c.format})
+			_, err := h.service.Speak(context.Background(), SpeakInput{Model: c.model, Text: "hi", Voice: c.voice, Voices: c.voices, Format: c.format})
 			assertCode(t, err, CodeUnavailable)
 			var tried []string
 			for _, r := range h.usage() {
@@ -219,6 +228,10 @@ func TestSpeakRefusesBadInput(t *testing.T) {
 		{Text: "hi", Model: "alpha/tts", Voice: "z"},
 		{Text: "hi", Model: "alpha/tts", Format: "mp3"},
 		{Text: "hi", Model: "alpha/other"},
+		{Text: "hi", Voice: "x", Voices: []string{"y"}},
+		{Text: "hi", Voices: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
+		{Text: "hi", Voices: []string{"x", "no spaces"}},
+		{Text: "hi", Model: "alpha/tts", Voices: []string{"q", "z"}},
 	} {
 		_, err := h.service.Speak(context.Background(), in)
 		assertCode(t, err, CodeInvalidRequest)
@@ -246,5 +259,41 @@ func TestAudioCatalogValidation(t *testing.T) {
 	catalog, err := BuiltinCatalog()
 	if err != nil || len(catalog.Transcription) == 0 || len(catalog.Speech) == 0 {
 		t.Fatalf("builtin catalog audio = %v, %v", catalog, err)
+	}
+}
+
+func TestSpeechSwitchesVoiceWhenRateLimitedAndSaysHowLongToWait(t *testing.T) {
+	limited := providerError(CodeRateLimited, "alpha", "provider rate limit reached", 40*time.Second, nil)
+	alpha := &fakeAudio{fake: &fake{name: "alpha", err: limited}}
+	gamma := &fakeAudio{fake: &fake{name: "gamma"}}
+	h := newHarness(t, audioCatalog(), providers(alpha, gamma), 0)
+	in := SpeakInput{Text: "hi", Voices: []string{"x", "z"}}
+
+	for range 2 {
+		res, err := h.service.Speak(context.Background(), in)
+		if err != nil || res.Model != "gamma/tts" || res.Voice != "z" || !res.Fallback {
+			t.Fatalf("speak = %+v, %v", res, err)
+		}
+	}
+	if len(alpha.speech) != 1 {
+		t.Fatalf("the rate-limited model was called %d times, want 1", len(alpha.speech))
+	}
+
+	only := newHarness(t, audioCatalog(), providers(&fakeAudio{fake: &fake{name: "alpha", err: limited}}), 0)
+	only.service.Speak(context.Background(), SpeakInput{Text: "hi", Voice: "x"})
+	_, err := only.service.Speak(context.Background(), SpeakInput{Text: "hi", Voice: "x"})
+	e, ok := AsError(err)
+	if !ok || e.Code != CodeRateLimited || e.RetryAfter <= 30*time.Second || e.RetryAfter > 40*time.Second {
+		t.Fatalf("err = %v", err)
+	}
+	st := status.Convert(toStatus(err))
+	var retry *errdetails.RetryInfo
+	for _, d := range st.Details() {
+		if r, ok := d.(*errdetails.RetryInfo); ok {
+			retry = r
+		}
+	}
+	if retry == nil || retry.GetRetryDelay().AsDuration() != e.RetryAfter || !strings.Contains(st.Message(), "try again in 40s") {
+		t.Fatalf("status = %v %v", st.Message(), st.Details())
 	}
 }

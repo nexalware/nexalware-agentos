@@ -80,3 +80,22 @@ def test_voice_calls_carry_labels(engine: Engine) -> None:
             json.loads(line) for line in log if call_id in line and '"msg":"usage"' in line
         )
         assert record["user"] == "caller-9"
+
+
+def test_speak_sends_the_first_preferred_voice(engine: Engine) -> None:
+    spoken = audio.speak("Hi", model="fake/tts", voice=["alloy", "nova"], engine=engine)
+
+    assert FakeOpenAI.last_body["voice"] == "alloy"
+    assert spoken.voice == "alloy"
+
+
+def test_rate_limit_says_how_long_to_wait(engine: Engine) -> None:
+    with pytest.raises(NexalwareError) as first:
+        audio.speak("slow down", model="fake/tts", voice="alloy", engine=engine)
+    with pytest.raises(NexalwareError) as paused:
+        audio.speak("Hi", model="fake/tts", voice="alloy", engine=engine)
+
+    for raised in (first, paused):
+        assert raised.value.code == "upstream_rate_limited"
+        assert raised.value.retry_after is not None and 20 < raised.value.retry_after <= 30
+        assert "try again in" in str(raised.value)

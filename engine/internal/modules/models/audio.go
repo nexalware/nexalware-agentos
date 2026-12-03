@@ -10,11 +10,12 @@ import (
 
 // Audio limits and aliases.
 const (
-	MaxAudioBytes   = 25 << 20
-	MaxSpeechChars  = 4000
-	maxSpeechBytes  = 32 << 20
-	TranscribeAlias = AliasProvider + "/transcribe"
-	SpeechAlias     = AliasProvider + "/speech"
+	MaxAudioBytes       = 25 << 20
+	MaxSpeechChars      = 4000
+	MaxVoicePreferences = 8
+	maxSpeechBytes      = 32 << 20
+	TranscribeAlias     = AliasProvider + "/transcribe"
+	SpeechAlias         = AliasProvider + "/speech"
 )
 
 // SpeechFormats are the output formats a speech model may offer.

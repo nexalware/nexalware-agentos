@@ -101,6 +101,9 @@ model = "groq/whisper-large-v3-turbo"
 [[transcription]]
 model = "groq/whisper-large-v3"
 
+[[transcription]]
+model = "openai/whisper-1"
+
 # ---------------------------------------------------------------- text to speech
 
 # Groq requires accepting this model's terms once, in the Groq console.
@@ -108,3 +111,13 @@ model = "groq/whisper-large-v3"
 model = "groq/canopylabs/orpheus-v1-english"
 voices = ["troy", "austin", "daniel", "autumn", "diana", "hannah"]
 formats = ["wav"]
+
+[[speech]]
+model = "openai/gpt-4o-mini-tts"
+voices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"]
+formats = ["wav", "mp3", "flac"]
+
+[[speech]]
+model = "openai/tts-1"
+voices = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
+formats = ["wav", "mp3", "flac"]

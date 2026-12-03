@@ -80,7 +80,17 @@ print(audio.transcribe("voice-note.ogg").text)                    # speech to te
 audio.speak("Your AC is off.", voice="troy").save("reply.wav")    # text to speech
 ```
 
-`transcribe` takes a file path (the type comes from the extension) or bytes with `media_type=`. A speech fallback is used only if it offers the same voice and format.
+`transcribe` takes a file path (the type comes from the extension) or bytes with `media_type=`.
+
+Give several voices in order of preference, and speech keeps working when a provider is busy:
+
+```python
+audio.speak("Your AC is off.", voice=["diana", "nova"])   # Groq's diana; OpenAI's nova if Groq is limited
+```
+
+Each model uses the first voice in the list it offers. A model with none of them is never used, so your app never changes to a voice you did not choose. The reply's `voice`, `model` and `fallback` say what was used.
+
+When every model is busy, the error says how long to wait: `err.retry_after` is in seconds.
 
 ### Local models with Ollama
 

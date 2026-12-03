@@ -30,6 +30,12 @@ class FakeOpenAI(BaseHTTPRequestHandler):
         body = json.loads(raw)
         FakeOpenAI.last_body = body
         if self.path.endswith("/audio/speech"):
+            if body.get("input") == "slow down":
+                self.send_response(429)
+                self.send_header("Retry-After", "30")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self._send("audio/wav", b"RIFF\x00\x00\x00\x00WAVE" + bytes(SPEECH_BYTES))
             return
         words = ["Hello", " from", " the", " fake"]

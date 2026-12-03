@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -131,7 +132,7 @@ def transcribe(
 def speak(
     text: str,
     *,
-    voice: str | None = None,
+    voice: str | Sequence[str] | None = None,
     format: str = "wav",
     model: str = "nexalware/speech",
     labels: Labels | None = None,
@@ -140,11 +141,12 @@ def speak(
 ) -> Speech:
     """Turn up to 4000 characters of text into audio.
 
-    A fallback model is used only if it offers the same voice and format.
+    A fallback model is used only if it offers one of the voices and the format.
 
     Args:
         text: What to say.
-        voice: A voice of the model; omit for each model's default voice.
+        voice: A voice, or voices in order of preference, e.g. ``["diana", "nova"]``;
+            each model uses the first it offers. Omit for each model's default voice.
         format: ``wav``, ``mp3``, ``flac`` or ``ogg``.
         model: A text-to-speech model, or ``nexalware/speech`` for the best available.
         labels: Who and what the call is for, for usage records.
@@ -154,7 +156,11 @@ def speak(
     Raises:
         NexalwareError: The engine's ``code`` says why, e.g. ``invalid_request``.
     """
-    request = pb.SpeakRequest(model=model, text=text, voice=voice or "", format=format)
+    request = pb.SpeakRequest(model=model, text=text, format=format)
+    if isinstance(voice, str):
+        request.voice = voice
+    elif voice is not None:
+        request.voices.extend(voice)
     if labels is not None:
         request.labels.CopyFrom(_labels(labels))
     response = (engine or default_engine()).call("Speak", request, pb.SpeakResponse, timeout)

@@ -1519,6 +1519,7 @@ func (x *TranscribeResponse) GetFallback() bool {
 //	text: 1 to 4000 characters.
 //	voice: Empty uses each model's default voice.
 //	format: "wav", "mp3", "flac" or "ogg"; empty means "wav".
+//	voices: Voices in order of preference, at most 8; each model uses the first it offers. Replaces voice.
 type SpeakRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Model         string                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
@@ -1526,6 +1527,7 @@ type SpeakRequest struct {
 	Voice         string                 `protobuf:"bytes,3,opt,name=voice,proto3" json:"voice,omitempty"`
 	Format        string                 `protobuf:"bytes,4,opt,name=format,proto3" json:"format,omitempty"`
 	Labels        *CallLabels            `protobuf:"bytes,5,opt,name=labels,proto3" json:"labels,omitempty"`
+	Voices        []string               `protobuf:"bytes,6,rep,name=voices,proto3" json:"voices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1591,6 +1593,13 @@ func (x *SpeakRequest) GetFormat() string {
 func (x *SpeakRequest) GetLabels() *CallLabels {
 	if x != nil {
 		return x.Labels
+	}
+	return nil
+}
+
+func (x *SpeakRequest) GetVoices() []string {
+	if x != nil {
+		return x.Voices
 	}
 	return nil
 }
@@ -2107,13 +2116,14 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\blanguage\x18\x05 \x01(\tR\blanguage\x12.\n" +
 	"\x10duration_seconds\x18\x06 \x01(\x01H\x00R\x0fdurationSeconds\x88\x01\x01\x12\x1a\n" +
 	"\bfallback\x18\a \x01(\bR\bfallbackB\x13\n" +
-	"\x11_duration_seconds\"\xa0\x01\n" +
+	"\x11_duration_seconds\"\xb8\x01\n" +
 	"\fSpeakRequest\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x14\n" +
 	"\x05voice\x18\x03 \x01(\tR\x05voice\x12\x16\n" +
 	"\x06format\x18\x04 \x01(\tR\x06format\x128\n" +
-	"\x06labels\x18\x05 \x01(\v2 .nexalware.agentos.v1.CallLabelsR\x06labels\"\xb8\x01\n" +
+	"\x06labels\x18\x05 \x01(\v2 .nexalware.agentos.v1.CallLabelsR\x06labels\x12\x16\n" +
+	"\x06voices\x18\x06 \x03(\tR\x06voices\"\xb8\x01\n" +
 	"\rSpeakResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
