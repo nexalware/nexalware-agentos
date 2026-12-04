@@ -4,6 +4,24 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.2.0a4] - 2026-12-05
+
+### Added
+- In a conversation, **Shift+Enter** starts a new line and **Enter** sends. Option+Enter (Mac), Alt+Enter and a `\` before Enter also start a new line in every terminal. Pasted text arrives as one message instead of one message per line, and the up arrow brings back earlier messages. The SDK now depends on `prompt_toolkit` for this.
+- `/terminal-setup` in a conversation makes Shift+Enter work in the VS Code, Cursor and Windsurf terminals, which send the same key for Shift+Enter as for Enter. It shows the one keyboard shortcut it adds and asks first; a shortcuts file with comments is never rewritten, and the person is shown what to paste instead.
+
+- Screen recordings run in the background: `record_screen` returns at once so the agent and the person carry on, records up to an hour, and stops by itself or when the person says stop, with the new `stop_recording` tool, even in a later message. Later tasks are told which recordings are going on or have finished and where each video is.
+- After every answer to an approval question, one line says what was allowed or declined and that the agent is carrying on, and the conversation's spinner comes back. When the person answered a macOS window and macOS said yes, they are thanked and told the agent is carrying on.
+
+### Changed
+- Approvals, at the owner's request: after the agent reads the web, what was allowed before keeps counting, except letting commands use the internet, which asks once more unless it was allowed "always". An "always" answer always counts. When a task has a thread (such as the terminal conversation), "yes for the rest" lasts the whole conversation: until the person leaves or starts a new one.
+- Long tool calls no longer time out: a provider's reply counts as started on its first message, not its first text, so a model writing a whole file is no longer cut off after 30 seconds.
+- A reply that reaches its size limit while writing a tool call no longer runs that half-written call; the model is told to write big files in parts.
+- A task that stops early (a timeout, a limit, Ctrl+C) keeps the person's message and the steps taken in the conversation's memory, with why it stopped, and the terminal says to type "carry on". Before, the agent forgot the task entirely.
+- When macOS keeps the Desktop, Documents or Downloads folder or iCloud Drive private, the agent no longer gets a vague "not allowed" and guesses at a reason. The engine checks that macOS is the one refusing, opens System Settings at Files and Folders, tells the person which switch to turn on for their terminal app, and tells the model to explain this instead of trying again. The computer description given to the model names these folders too.
+- An approval question writes a long command once. Before, a command that also used the internet or came after reading the web was written in full in every reason, then again underneath. In the terminal, the question's first line shows the command's first line, with the whole command underneath.
+- "Ran …" lines show the command's first line and how many lines follow, instead of a whole script. In a conversation, commands and changed files appear as quiet steps under the agent's name, with at most 20 lines of each change.
+
 ## [0.2.0a3] - 2026-12-04
 
 ### Added

@@ -127,10 +127,16 @@ type Usage struct {
 }
 
 // Completion is a provider's whole reply.
+//
+// Fields:
+//
+//	CutOff: The reply reached the most it may be while writing its tool calls, so the last call's
+//	arguments are probably cut short.
 type Completion struct {
 	Text         string
 	ToolCalls    []ToolCall
 	FinishReason FinishReason
+	CutOff       bool
 	Usage        Usage
 	ResponseID   string
 	Model        string
@@ -148,7 +154,10 @@ type Source struct {
 	Age   string
 }
 
-// Event is a streamed piece of text, or the finished reply; tool calls arrive whole in End.
+// Event is a streamed piece of text, or the finished reply; tool calls arrive whole in End. An event
+// with neither says only that the provider has started its reply: it ends the wait for a first
+// answer, so a long tool call that streams no text is not taken for a provider that never answered.
+// The service never passes it on.
 type Event struct {
 	Text string
 	End  *Completion

@@ -62,6 +62,36 @@ func (r *run) save(ctx context.Context, store *memory.Store, done *agentosv1.Run
 	}
 }
 
+// saveStopped keeps a run that stopped before its answer in the thread's memory: the person's
+// message, the steps taken and a note of why it stopped, so the person can ask the agent to carry on.
+func (r *run) saveStopped(ctx context.Context, store *memory.Store, cause error) {
+	if len(r.transcript) <= r.firstNew {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
+	note := "I stopped before finishing this (" + stoppedBecause(cause) + "). The steps above are what I did so far; " +
+		"if I am asked to carry on, I continue from there instead of starting again."
+	if err := store.Append(ctx, r.spec.name, r.labels.Thread, r.remember(&agentosv1.RunCompleted{Text: note})); err != nil {
+		r.log.Error("memory save failed; this stopped turn will not be remembered", "error", err)
+	}
+}
+
+// stoppedBecause says in a few words why a run stopped early.
+func stoppedBecause(cause error) string {
+	if errors.Is(cause, context.Canceled) {
+		return "it was stopped"
+	}
+	words := cause.Error()
+	if e, ok := models.AsError(cause); ok {
+		words = e.Message
+	}
+	if runes := []rune(words); len(runes) > 200 {
+		words = string(runes[:200]) + "…"
+	}
+	return words
+}
+
 // historyBudget is how much history a run may carry: half the context window of the smallest model
 // that may answer, leaving the rest for instructions, tools, this run's steps and the reply.
 func historyBudget(model string, router *models.Router) int64 {

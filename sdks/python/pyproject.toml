@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nexalware-agentos"
-version = "0.2.0a3"
+version = "0.2.0a4"
 description = "Python SDK for Nexalware AgentOS, the open-source agent OS."
 readme = "README.md"
 license = "Apache-2.0"
@@ -23,6 +23,7 @@ dependencies = [
     "protobuf>=7.36.2,<8",
     "googleapis-common-protos>=1.70,<2",
     "rich>=13.7,<15",
+    "prompt_toolkit>=3.0.43,<4",
 ]
 
 [project.optional-dependencies]

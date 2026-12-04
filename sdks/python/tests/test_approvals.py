@@ -385,7 +385,19 @@ def test_the_terminal_approver_offers_always_only_in_full(
     monkeypatch.setattr("builtins.input", lambda _: "always")
     decision = ask_in_terminal(request)
     assert decision.approved and decision.always and not decision.for_run
-    assert "approvals list" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "approvals list" in shown
+    assert (
+        "\u2713 Allowed always, for this agent on this computer. The agent is carrying on." in shown
+    )
+    for typed, said in [
+        ("a", "\u2713 Allowed for the rest of this task. The agent is carrying on."),
+        ("n", "\u2717 Declined. The agent is told and carries on without it."),
+        ("x", "\u2717 Declined every write_file call for the rest of this task."),
+    ]:
+        monkeypatch.setattr("builtins.input", lambda _, typed=typed: typed)
+        ask_in_terminal(request)
+        assert said in capsys.readouterr().out
     monkeypatch.setattr("builtins.input", lambda _: "always")
     closed = ask_in_terminal(dataclasses.replace(request, can_approve_always=False))
     assert not closed.approved
@@ -531,3 +543,27 @@ def test_a_long_command_is_shown_one_step_per_line_without_losing_anything() -> 
     assert "".join(rows) == long and all(len(r) <= 70 for r in rows)
     part = _ask._command_part("for f in *.mov; do ffmpeg -i $f out.mp4; done && ls")
     assert part.note == "runs ffmpeg, ls" and part.marks is not None and part.marks[0] == "$ "
+
+
+def test_a_yes_for_the_rest_lasts_the_conversation_when_there_is_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = ApprovalRequest(
+        id="act_1",
+        run_id="run_1",
+        tool="run_command",
+        arguments={"command": "npm test"},
+        summary='run_command(command="npm test")',
+        effects=(),
+        amount=None,
+        repeat=False,
+        can_approve_for_run=True,
+        timeout_seconds=300,
+        thread="terminal-abc",
+        asks="run `npm test` in ~/work",
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "a")
+    ask_in_terminal(request)
+    shown = capsys.readouterr().out
+    assert "a  yes, and to the same again for the rest of this conversation" in shown
+    assert "✓ Allowed for the rest of this conversation." in shown

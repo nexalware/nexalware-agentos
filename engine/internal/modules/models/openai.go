@@ -71,6 +71,7 @@ func (p *OpenAI) Complete(ctx context.Context, req Request) (Completion, error) 
 		Text:         deref(choice.Message.Content),
 		ToolCalls:    calls,
 		FinishReason: withToolCalls(openAIFinish(deref(choice.FinishReason)), calls),
+		CutOff:       cutOff(openAIFinish(deref(choice.FinishReason)), calls),
 		Usage:        parsed.Usage.normalised(),
 		ResponseID:   boundedID(parsed.ID),
 		Model:        boundedID(parsed.Model),
@@ -86,6 +87,7 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Event, error
 		var finish, responseID, model string
 		var usage *openAIUsage
 		var calls streamedCalls
+		started := false
 		for data, err := range streamSSE(ctx, p.client, p.name, p.endpoint, p.headers, payload) {
 			if err != nil {
 				yield(Event{}, err)
@@ -98,6 +100,12 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Event, error
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				yield(Event{}, providerError(CodeBadResponse, p.name, "provider returned an invalid stream", 0, err))
 				return
+			}
+			if !started {
+				started = true
+				if !yield(Event{}, nil) {
+					return
+				}
 			}
 			responseID = firstNonEmpty(responseID, chunk.ID)
 			model = firstNonEmpty(model, chunk.Model)
@@ -131,6 +139,7 @@ func (p *OpenAI) Stream(ctx context.Context, req Request) iter.Seq2[Event, error
 		yield(Event{End: &Completion{
 			ToolCalls:    done,
 			FinishReason: withToolCalls(openAIFinish(finish), done),
+			CutOff:       cutOff(openAIFinish(finish), done),
 			Usage:        usage.normalised(),
 			ResponseID:   boundedID(responseID),
 			Model:        boundedID(model),

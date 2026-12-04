@@ -83,6 +83,8 @@ python main.py
 
 A conversation opens in your terminal. Ask it to do something, for example *"list the files in this folder"*.
 
+Press **Enter** to send and **Shift+Enter** for a new line. In VS Code, Cursor or Windsurf, type `/terminal-setup` once to turn on Shift+Enter.
+
 **One rule to remember:**
 
 - `agent.run()`, left empty, lets you **talk** with your agent in the terminal.

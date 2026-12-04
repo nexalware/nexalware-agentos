@@ -154,9 +154,10 @@ def test_the_person_is_told_wherever_they_are(engine: Engine, project: Path) -> 
     agent = Agent(MODEL, tools=[toolbox.terminal], notifier=told.append, engine=engine)
     waits = "osascript() { sleep 4; }; osascript -e 'tell application \"Safari\" to activate'"
     agent.run(calls(("run_command", {"command": waits})))
-    assert [n.kind for n in told] == ["command_ran", "system_asking"]
+    assert [n.kind for n in told] == ["command_ran", "system_asking", "system_asking"]
     assert told[0].message == waits
     assert "control Safari" in told[1].message and told[1].tool == "run_command"
+    assert "carrying on" in told[2].message
 
 
 def test_the_computer_can_never_use_these_tools_parts(engine: Engine, project: Path) -> None:

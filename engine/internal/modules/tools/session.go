@@ -46,16 +46,19 @@ type Need struct {
 	AfterWeb bool
 }
 
-// grant is one thing the person allowed for the rest of the run, or always.
+// grant is one thing the person allowed for the rest of the run or conversation, or always.
 //
 // Fields:
 //
 //	place: The folder it covers, with the folders inside, or the program or "internet".
-//	afterWeb: It was allowed after an agent of the run read the web. Once the web is read, only these
-//	  count: a page can hide instructions, so what was allowed before, in this run or always, asks again.
+//	afterWeb: It was allowed after an agent read the web. Once the web is read, letting commands use
+//	  the internet counts only when allowed after it, or always: a page can hide instructions to send
+//	  files away. Everything else allowed before still counts.
+//	saved: The person allowed it always.
 type grant struct {
 	place    string
 	afterWeb bool
+	saved    bool
 }
 
 // everyTime reports whether a need is asked about on every call, never allowed for the rest of a run.
@@ -118,12 +121,15 @@ func systemFolders() []string {
 //	module: The toolbox the session came from, told when a sandbox is installed.
 //	agent: The name of the program's agent, which "always" answers are saved for.
 //	saved: Held while the saved "always" answers are changed.
-//	granted: What the person allowed for the rest of the run or always, by kind; folders cover the
-//	  folders inside. After the web is read, only what was allowed after it counts.
+//	granted: What the person allowed for the rest of the run or conversation, or always, by kind;
+//	  folders cover the folders inside. After the web is read, internet use allowed before it, other
+//	  than always, asks again.
+//	talk: The conversation this run belongs to, which keeps what was allowed for every later task of
+//	  it; nil when the run has no thread.
 //	jobs: Background commands, stopped when the run ends.
 //	refusedOS: What the operating system said no to in this run, so it is not asked again.
 //	readWeb: An agent of the run read the web, so changes in the starting folder ask first, and so does
-//	  everything allowed before it was read: pages can hide instructions.
+//	  internet use allowed before it was read: pages can hide instructions.
 //	lastShot: The size of the last screenshot the model saw, so clicks land where it pointed.
 //	limit, limited: The only folders agents of the run may use, when limited: what every list, the
 //	  owner's and each tool's can_only_use, has in common.
@@ -150,6 +156,7 @@ type Session struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
 	granted map[string][]grant
+	talk    *conversation
 	jobs    map[string]*job
 	jobSeq  int
 	closed  bool
@@ -251,7 +258,7 @@ func (m *Module) Open(folder, agent string) (*Session, error) {
 		}
 		for _, v := range saved {
 			if v.Agent == agent && CanSave([]Need{{Kind: v.Kind}}) {
-				s.granted[v.Kind] = append(s.granted[v.Kind], grant{place: v.Place})
+				s.granted[v.Kind] = append(s.granted[v.Kind], grant{place: v.Place, saved: true})
 			}
 		}
 	}
@@ -305,17 +312,21 @@ func (s *Session) Grant(needs []Need) {
 	defer s.mu.Unlock()
 	for _, n := range needs {
 		if !n.everyTime() && !s.covered(n) {
-			s.granted[n.Kind] = append(s.granted[n.Kind], grant{place: n.Place, afterWeb: s.readWeb})
+			g := grant{place: n.Place, afterWeb: s.readWeb}
+			s.granted[n.Kind] = append(s.granted[n.Kind], g)
+			if s.talk != nil {
+				s.module.talks.keep(s.talk, n.Kind, g)
+			}
 		}
 	}
 }
 
-// allowedNow lists the places allowed for kind that count now: all of them, or once the web was read,
-// only those allowed after it; s.mu is held.
+// allowedNow lists the places allowed for kind that count now: all of them, except that once the web
+// was read, internet use counts only when allowed after it or always; s.mu is held.
 func (s *Session) allowedNow(kind string) []string {
 	var places []string
 	for _, g := range s.granted[kind] {
-		if !s.readWeb || g.afterWeb {
+		if !s.readWeb || g.afterWeb || g.saved || kind != NeedNetwork {
 			places = append(places, g.place)
 		}
 	}

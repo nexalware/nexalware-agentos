@@ -27,6 +27,11 @@ func checkToolCalls(provider string, calls []ToolCall) ([]ToolCall, error) {
 	return calls, nil
 }
 
+// cutOff reports whether a reply ran out of room while it was asking for tools.
+func cutOff(reason FinishReason, calls []ToolCall) bool {
+	return reason == FinishLength && len(calls) > 0
+}
+
 // withToolCalls reports tool_calls whenever the model asked for tools, whatever the provider said.
 func withToolCalls(reason FinishReason, calls []ToolCall) FinishReason {
 	if len(calls) > 0 {

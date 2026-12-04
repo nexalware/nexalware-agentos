@@ -145,3 +145,22 @@ def test_a_title_too_wide_or_with_other_letters_is_plain() -> None:
     plain = _banner.title_lines("Émile", 100, "x")
     assert [line.plain for line in plain] == ["Émile", "x"]
     assert [line.plain for line in _banner.title_lines("Alisa", 20, "x")] == ["Alisa", "x"]
+
+
+def test_commands_and_changes_are_drawn_short_under_the_agent(engine: Engine) -> None:
+    from nexalware_agentos.agents import Notice
+
+    console, out = screen()
+    chat = _chat.Conversation(Agent(MODEL, title="Alisa", engine=engine), None, console)
+    script = "cd /tmp && python3 - <<'E'\nimport re\nprint(re.findall('x', 'xx'))\nE"
+    diff = "\n".join(f"   {n:>2} + line {n}" for n in range(1, 26))
+
+    chat._tell(Notice(kind="command_ran", message=script))
+    chat._tell(Notice(kind="file_changed", message="Changed notes.md", diff=diff, added=25))
+    chat._tell(Notice(kind="system_asking", message="macOS is asking: please answer its window."))
+
+    shown = out.getvalue()
+    assert "● Alisa" in shown and "⎿ Ran cd /tmp && python3 - <<'E' (+3 more lines)" in shown
+    assert "import re" not in shown
+    assert "Changed notes.md +25 -0" in shown and "line 20" in shown and "line 21" not in shown
+    assert "(+5 more lines)" in shown and "please answer its window" in shown

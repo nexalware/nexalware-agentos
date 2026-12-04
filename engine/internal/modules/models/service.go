@@ -206,6 +206,10 @@ func (s *Service) relay(id string, route Route, position int, labels Labels, o *
 			if event.End != nil {
 				end, outcome = event.End, "ok"
 			}
+			if event.Text == "" && event.End == nil {
+				event, err, ok = o.next()
+				continue
+			}
 			if !yield(event, nil) {
 				if end == nil {
 					outcome = "cancelled"

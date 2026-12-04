@@ -89,7 +89,7 @@ func buildDesktop(name string) builder {
 		case "screenshot":
 			return []Tool{d.screenshotTool()}, nil
 		case "record_screen":
-			return []Tool{d.recordTool()}, nil
+			return []Tool{d.recordTool(), d.stopTool()}, nil
 		case "clipboard":
 			return d.clipboardTools(), nil
 		case "open":
@@ -131,8 +131,10 @@ func (d *desktop) screenshot(ctx context.Context, _ json.RawMessage) (string, er
 	file := filepath.Join(dir, "screen.png")
 	stop := watchQuestions(ctx, asked)
 	output, err := capture(ctx, file)
-	stop()
-	if note := d.s.osRefused(ctx, asked, output); note != "" {
+	told := stop()
+	note := d.s.osRefused(ctx, asked, output)
+	answered(ctx, told, note)
+	if note != "" {
 		return "", errors.New(note)
 	}
 	if err != nil {
@@ -217,7 +219,7 @@ var screen = sync.OnceValue(func() bool {
 
 // hasScreen reports whether this computer has a screen the engine can use: false on a server, or
 // when the engine runs over SSH or as a service without the person's desktop.
-func hasScreen() bool {
+var hasScreen = func() bool {
 	return screen()
 }
 

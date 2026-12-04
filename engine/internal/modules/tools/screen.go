@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -92,17 +91,29 @@ func (d *desktop) screenReady(ctx context.Context, capture bool) error {
 	return nil
 }
 
-// recordTool records the screen to a video file for the person, asking every time.
+// recordTool records the screen to a video file in the background, asking every time, and stopTool
+// stops a recording sooner.
 func (d *desktop) recordTool() Tool {
 	f := &filesTool{s: d.s}
-	return Tool{Name: "record_screen", Touches: "screen", AsksFirst: true, Changes: true, Timeout: 6 * time.Minute,
+	return Tool{Name: "record_screen", Touches: "screen", AsksFirst: true, Changes: true,
 		Needs: f.changeNeeds("save_as"), Run: d.record,
-		Description: "Records a video of this computer's main screen for some seconds and saves it as a file, e.g. to show the " +
-			"person how something works or to capture a problem. The person is asked first, every time. It saves .mov on macOS " +
-			"and .mp4 elsewhere. Take screenshots to see the screen yourself; you cannot watch the video.",
-		Parameters: `{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":300},` +
+		Description: "Starts recording a video of this computer's main screen in the background and saves it as a file, e.g. to show the " +
+			"person how something works or to capture a problem. It returns at once, so you and the person carry on while it records; " +
+			"it stops by itself after the seconds given, or sooner with stop_recording, including in a later task. The person is asked " +
+			"first, every time. It saves .mov on macOS and .mp4 elsewhere. Take screenshots to see the screen yourself; you cannot watch the video.",
+		Parameters: `{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":3600,` +
+			`"description":"The longest it records; up to an hour."},` +
 			`"save_as":{"type":"string","minLength":1,"maxLength":4096,"description":"Where to save it, e.g. demo.mov in the starting folder."}},` +
 			`"required":["seconds","save_as"],"additionalProperties":false}`}
+}
+
+// stopTool stops screen recordings before their time, and says where each video was saved.
+func (d *desktop) stopTool() Tool {
+	return Tool{Name: "stop_recording", Touches: "screen", Run: d.stopRecording,
+		Description: "Stops a screen recording started with record_screen before its time, e.g. when the person says stop, and says " +
+			"where the video was saved. With no recording named, stops every recording of yours that is going on.",
+		Parameters: `{"type":"object","properties":{"recording":{"type":"string","maxLength":32,` +
+			`"description":"The recording's id from record_screen, e.g. rec-1."}},"additionalProperties":false}`}
 }
 
 // recordCommand is the program that records the screen for seconds into file, on this computer.
@@ -168,37 +179,82 @@ func (d *desktop) record(ctx context.Context, arguments json.RawMessage) (string
 			return "", f.plain(t.shown, err)
 		}
 	}
-	args, err := recordCommand(in.Seconds, t.real)
+	args, err := recordingArgs(in.Seconds, t.real)
 	if err != nil {
 		return "", err
 	}
-	tell(ctx, fmt.Sprintf("Recording your screen for %d seconds.", in.Seconds))
-	limit, cancel := context.WithTimeout(ctx, time.Duration(in.Seconds)*time.Second+time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(limit, args[0], args[1:]...)
-	cmd.WaitDelay = 10 * time.Second
-	if args[0] == "wf-recorder" {
-		timer := time.AfterFunc(time.Duration(in.Seconds)*time.Second, func() {
-			if cmd.Process != nil {
-				_ = cmd.Process.Signal(syscall.SIGINT)
+	rec, err := d.s.module.records.start(d.s.agent, t.shown, t.real, in.Seconds, args)
+	if err != nil {
+		return "", err
+	}
+	select {
+	case <-rec.done:
+	case <-time.After(startCheck):
+	}
+	if !rec.running() {
+		if _, err := rec.saved(); err != nil {
+			if note := d.s.osRefused(ctx, []osQuestion{{key: "screen", asking: "let " + hostApp() + " record the screen", refused: screenNo,
+				pane: "Privacy_ScreenCapture", settings: "System Settings → Privacy & Security → Screen & System Audio Recording, then turn on " +
+					hostApp()}}, rec.output.String()); note != "" {
+				return "", errors.New(note)
 			}
-		})
-		defer timer.Stop()
-	}
-	out, err := cmd.CombinedOutput()
-	info, statErr := os.Stat(t.real)
-	if statErr != nil || info.Size() == 0 {
-		if note := d.s.osRefused(ctx, []osQuestion{{key: "screen", asking: "let " + hostApp() + " record the screen", refused: screenNo,
-			pane: "Privacy_ScreenCapture", settings: "System Settings → Privacy & Security → Screen & System Audio Recording, then turn on " +
-				hostApp()}}, string(out)); note != "" {
-			return "", errors.New(note)
+			return "", fmt.Errorf("the screen could not be recorded: %s", err)
 		}
-		reason := strings.TrimSpace(string(out))
+	}
+	tell(ctx, fmt.Sprintf("Recording your screen in the background for up to %s, saving to %s. Carry on; say stop when you want it to end sooner.",
+		inWords(in.Seconds), d.s.tilde(t.shown)))
+	return result(map[string]any{"recording": rec.id, "saving_to": d.s.tilde(t.shown), "stops_after_seconds": in.Seconds,
+		"note": "It is recording in the background. Carry on with the task or the conversation; use stop_recording with this id to stop it sooner."})
+}
+
+// stopRecording stops one recording, or all of the agent's, and says where each video was saved.
+func (d *desktop) stopRecording(ctx context.Context, arguments json.RawMessage) (string, error) {
+	var in struct {
+		Recording string `json:"recording"`
+	}
+	_ = json.Unmarshal(arguments, &in)
+	var chosen []*recording
+	for _, rec := range d.s.module.records.of(d.s.agent) {
+		if (in.Recording == "" && rec.running()) || rec.id == in.Recording {
+			chosen = append(chosen, rec)
+		}
+	}
+	if len(chosen) == 0 {
+		if in.Recording != "" {
+			return "", fmt.Errorf("there is no recording %s of yours", in.Recording)
+		}
+		return "", errors.New("no screen recording of yours is going on")
+	}
+	var stopped []map[string]any
+	for _, rec := range chosen {
+		rec.stop()
+		d.s.module.records.mu.Lock()
+		rec.told = true
+		d.s.module.records.mu.Unlock()
+		item := map[string]any{"recording": rec.id, "seconds": round(rec.ended.Sub(rec.started).Seconds())}
+		size, err := rec.saved()
 		if err != nil {
-			reason += " " + err.Error()
+			item["error"] = err.Error()
+		} else {
+			item["saved"], item["size"] = d.s.tilde(rec.shown), size64(size)
+			showChange(ctx, Change{Action: "created", Path: d.s.near(rec.shown)})
 		}
-		return "", fmt.Errorf("the screen could not be recorded: %s", clip(strings.TrimSpace(reason), 300))
+		stopped = append(stopped, item)
 	}
-	showChange(ctx, Change{Action: "created", Path: d.s.near(t.shown)})
-	return result(map[string]any{"saved": d.s.tilde(t.shown), "seconds": in.Seconds, "bytes": info.Size()})
+	return result(map[string]any{"stopped": stopped})
+}
+
+// inWords writes a number of seconds in words, e.g. "2 minutes".
+func inWords(seconds int) string {
+	n, unit := seconds, "second"
+	switch {
+	case seconds%3600 == 0:
+		n, unit = seconds/3600, "hour"
+	case seconds%60 == 0:
+		n, unit = seconds/60, "minute"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }

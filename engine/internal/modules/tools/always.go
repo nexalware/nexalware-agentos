@@ -38,13 +38,13 @@ type savedList struct {
 }
 
 // CanSave reports whether every need may be allowed always; keys, system folders and installs are
-// asked about every time, so they never are, nor what is asked because the web was read.
+// asked about every time, so they never are.
 func CanSave(needs []Need) bool {
 	if len(needs) == 0 {
 		return false
 	}
 	for _, n := range needs {
-		if n.AfterWeb || !slices.Contains([]string{NeedChange, NeedDelete, NeedNetwork, NeedCommand}, n.Kind) {
+		if !slices.Contains([]string{NeedChange, NeedDelete, NeedNetwork, NeedCommand}, n.Kind) {
 			return false
 		}
 	}

@@ -163,6 +163,7 @@ In a conversation:
 - Answers are drawn with headings, lists, tables and coloured code.
 - The agent's steps show as they happen, and each answer ends with its model, steps and cost.
 - Questions use the approval box. With no `approver`, it asks in the terminal.
+- **Enter** sends. **Shift+Enter** starts a new line; in VS Code, Cursor or Windsurf, type `/terminal-setup` once to turn it on (until then use **Option+Enter** on a Mac, **Alt+Enter** elsewhere, or end the line with `\`). Pasted text arrives as one message, and the up arrow brings back earlier messages.
 - **Ctrl+C** stops an answer; `/new`, `/cost`, `/help` and `/exit` do what they say.
 - The conversation is forgotten when you leave, unless the agent has `memory=True`. Pass `thread="..."` to come back to it later.
 - With no person at a terminal (a server, a bot, a scheduled job), `run()` with no message stops at once with an error instead of waiting for typing that never comes.
@@ -1320,7 +1321,7 @@ agent.run("Run the tests, fix what fails, and delete old log files.")
 | `toolbox.terminal` | Run commands in the computer's own shell, start and stop servers and long builds, install programs the tools need (asks first) |
 | `toolbox.files` | Read, list, find, search, write and edit files (many files at once, all or nothing), make folders, copy, move, delete to the trash |
 | `toolbox.screenshot` | Take a picture of the screen and show it to the model; asks every time |
-| `toolbox.record_screen` | Record a video of the screen, up to 5 minutes; asks every time |
+| `toolbox.record_screen` | Record a video of the screen in the background, up to an hour, while you carry on; it stops by itself or when you say stop; asks every time |
 | `toolbox.clipboard` | Read the clipboard or put text on it; asks first |
 | `toolbox.open` | Open a file, a web link or (on macOS) an app; never runs programs |
 | `toolbox.notify` | Show a notification on the screen |

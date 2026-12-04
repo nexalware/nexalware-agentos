@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,12 +24,14 @@ import (
 //	settings: Where the person can change the answer later.
 //	refused: Matches the command's output when the person or the system said no.
 //	pane: The part of System Settings where it is turned on, e.g. "Privacy_ScreenCapture".
+//	check: When set, confirms the operating system really said no, since other refusals print the same words.
 type osQuestion struct {
 	key      string
 	asking   string
 	settings string
 	refused  *regexp.Regexp
 	pane     string
+	check    func() bool
 }
 
 // tellKey marks a context that carries a way to tell the person something while a call runs.
@@ -131,7 +134,7 @@ func (s *Session) refusedBefore(asked []osQuestion) *osQuestion {
 // and returns the note for the model.
 func (s *Session) osRefused(ctx context.Context, asked []osQuestion, output string) string {
 	for _, q := range asked {
-		if q.refused.MatchString(output) {
+		if q.refused.MatchString(output) && (q.check == nil || q.check()) {
 			s.refuse(ctx, q)
 			return refusedNote(q)
 		}
@@ -180,16 +183,18 @@ func refusedNote(q osQuestion) string {
 }
 
 // watchQuestions tells the person, once, to answer the operating system's window when a command that
-// may cause one is still waiting after questionWait; the returned function ends the watch.
-func watchQuestions(ctx context.Context, asked []osQuestion) func() {
+// may cause one is still waiting after questionWait. The returned function ends the watch and
+// reports whether the person was asked to answer a window.
+func watchQuestions(ctx context.Context, asked []osQuestion) func() bool {
 	if len(asked) == 0 {
-		return func() {}
+		return func() bool { return false }
 	}
 	if !hasScreen() {
 		tell(ctx, "This computer has no screen the engine can see, so if macOS asks a question about this command, nobody can answer it.")
-		return func() {}
+		return func() bool { return false }
 	}
 	done, wait := make(chan struct{}), questionWait
+	var told atomic.Bool
 	go func() {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
@@ -199,13 +204,24 @@ func watchQuestions(ctx context.Context, asked []osQuestion) func() {
 			for _, q := range asked {
 				asking = append(asking, q.asking)
 			}
+			told.Store(true)
 			tell(ctx, "macOS may be asking whether to "+strings.Join(asking, " and ")+
 				". If a macOS window is open, please answer it; the agent is waiting.")
 		case <-done:
 		case <-ctx.Done():
 		}
 	}()
-	return func() { close(done) }
+	return func() bool {
+		close(done)
+		return told.Load()
+	}
+}
+
+// answered thanks the person once the window they were asked to answer is done with, when macOS said yes.
+func answered(ctx context.Context, told bool, refused string) {
+	if told && refused == "" {
+		tell(ctx, "Thanks, macOS has its answer. The agent is carrying on.")
+	}
 }
 
 // installing names what an install command adds and with what, e.g. "ffmpeg" and "Homebrew".

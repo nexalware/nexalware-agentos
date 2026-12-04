@@ -1177,6 +1177,7 @@ In a conversation:
 - Answers are drawn with headings, lists, tables and coloured code.
 - The agent's steps show as they happen, and each answer ends with its model, steps and cost.
 - Questions use the approval box. With no `approver`, it asks in the terminal.
+- **Enter** sends. **Shift+Enter** starts a new line; in VS Code, Cursor or Windsurf, type `/terminal-setup` once to turn it on (until then use **Option+Enter** on a Mac, **Alt+Enter** elsewhere, or end the line with `\`). Pasted text arrives as one message, and the up arrow brings back earlier messages.
 - **Ctrl+C** stops an answer; `/new`, `/cost`, `/help` and `/exit` do what they say.
 - The conversation is forgotten when you leave, unless the agent has `memory=True`. Pass `thread="..."` to come back to it later.
 - With no person at a terminal (a server, a bot, a scheduled job), `run()` with no message stops at once with an error instead of waiting for typing that never comes.
@@ -1410,7 +1411,7 @@ agent = Agent(tools=[toolbox.computer(can_only_use=["~/projects"])], approver=as
 | `toolbox.terminal` | `run_command` in the computer's own shell, `start_command`, `command_output`, `stop_command` for servers and long builds, and `install_program` for programs the tools need (asks first) |
 | `toolbox.files` | `read_file`, `read_files`, `list_folder`, `find_files`, `search_text`, `write_file`, `edit_file`, `edit_files` (many files, all or nothing), `make_folder`, `copy`, `move`, `delete` |
 | `toolbox.screenshot` | A picture of the screen, shown to the model; asks every time |
-| `toolbox.record_screen` | A video of the screen saved to a file, up to 5 minutes; asks every time |
+| `toolbox.record_screen` | A video of the screen saved to a file, up to an hour, recorded in the background while you carry on; stops by itself or when you say stop (`stop_recording`); asks every time |
 | `toolbox.clipboard` | Read the clipboard, or put text on it; asks first |
 | `toolbox.open` | Open a file, a web link or (on macOS) an app; asks first, never runs programs |
 | `toolbox.notify` | A notification on the screen, e.g. "the tests pass" |
@@ -1427,7 +1428,8 @@ Safety, built in:
 - Commands get no keys or passwords from the environment. Each command runs in a sandbox that lets it change only its approved folders, keeps it off the internet until allowed, and keeps files that hold keys closed: macOS's own and [bubblewrap](https://github.com/containers/bubblewrap) on Linux, which the agent offers to install (your computer asks for your password in its own window; the agent never sees it). On Windows the sandbox does not work yet, so there, as anywhere no sandbox works, every command asks first.
 - When a tool needs a program that is missing (ffmpeg, xdotool, pdftotext and others), the agent asks the person and installs it, or gives them simple numbered steps and checks again when they say they are done.
 - When the screen is locked or asleep, or macOS has not allowed something (screen recording, Accessibility, controlling an app), the person is told what to do, and System Settings is opened at the right place.
-- Once the agent has read the web, changes in the folder it started in ask first too, since a page can hide instructions. So does anything you allowed before it read the web, even with "always": it asks once more, and a yes then covers the rest of the task.
+- Once the agent has read the web, changes in the folder it started in ask first too, since a page can hide instructions. What you allowed before keeps counting, except letting commands use the internet (the way a page could send your files away): that asks once more, unless you allowed it "always".
+- "Yes for the rest" lasts for the task, or for the whole conversation when the task has a thread, such as `agent.run()` in the terminal: until you leave or start a new one.
 - When a command makes macOS ask the person in its own window, e.g. whether Terminal may control Safari, the engine never answers it. If the command is still waiting after a few seconds, the person is told which window to answer. If macOS says no, the agent stops trying in that task and tells the person where to change it in System Settings.
 - Installs ask in plain words, e.g. "install ffmpeg with Homebrew", and Python packages go into the project's virtual environment.
 - `web_fetch` and `read_site` read only `http` and `https`, refuse addresses on this computer or in private networks on every redirect, and give the model what they read as information, never as instructions.

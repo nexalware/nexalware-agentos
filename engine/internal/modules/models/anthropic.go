@@ -99,6 +99,7 @@ func (p *Anthropic) Complete(ctx context.Context, req Request) (Completion, erro
 		Text:         text.String(),
 		ToolCalls:    calls,
 		FinishReason: withToolCalls(anthropicFinish(parsed.StopReason), calls),
+		CutOff:       cutOff(anthropicFinish(parsed.StopReason), calls),
 		Usage:        parsed.Usage.normalised(),
 		ResponseID:   boundedID(parsed.ID),
 		Model:        boundedID(parsed.Model),
@@ -165,6 +166,9 @@ func (p *Anthropic) Stream(ctx context.Context, req Request) iter.Seq2[Event, er
 					responseID, model = event.Message.ID, event.Message.Model
 					usage.merge(event.Message.Usage)
 				}
+				if !yield(Event{}, nil) {
+					return
+				}
 			case "content_block_start":
 				if b := event.ContentBlock; b != nil && b.Type == "tool_use" {
 					if err := calls.add(p.name, event.Index, b.ID, b.Name, ""); err != nil {
@@ -213,6 +217,7 @@ func (p *Anthropic) Stream(ctx context.Context, req Request) iter.Seq2[Event, er
 		yield(Event{End: &Completion{
 			ToolCalls:    done,
 			FinishReason: withToolCalls(anthropicFinish(stopReason), done),
+			CutOff:       cutOff(anthropicFinish(stopReason), done),
 			Usage:        usage.normalised(),
 			ResponseID:   boundedID(responseID),
 			Model:        boundedID(model),

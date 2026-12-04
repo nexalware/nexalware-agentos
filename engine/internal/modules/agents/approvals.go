@@ -105,6 +105,9 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 		why = r.declinedBefore(t.def.Name, repeatKey)
 	}
 	approvedBy, preApproved := r.sensitive.forRun[t.def.Name]
+	if !preApproved && r.s.session != nil {
+		approvedBy, preApproved = r.s.session.ToolApproved(t.def.Name)
+	}
 	needsAsking := t.approval && !(preApproved && !a.Repeat) || len(missing) > 0
 	if why == "" && needsAsking && !r.reserveApproval() {
 		why = fmt.Sprintf("this run already asked for %d approvals, the most allowed", maxApprovalsPerRun)
@@ -227,6 +230,9 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []t
 		}
 		if t.approval {
 			r.sensitive.forRun[t.def.Name] = approver + " (for the rest of the run)"
+			if r.s.session != nil {
+				r.s.session.ApproveTool(t.def.Name, approver+" (for the rest of the conversation)")
+			}
 		}
 	}
 	return ""

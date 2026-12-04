@@ -162,7 +162,7 @@ func TestChangesAskAfterTheWebWasRead(t *testing.T) {
 	}
 }
 
-func TestWhatWasAllowedBeforeTheWebAsksAgain(t *testing.T) {
+func TestAfterTheWebOnlyTheInternetAsksAgain(t *testing.T) {
 	dir := t.TempDir()
 	m := NewModule()
 	m.dataDir = filepath.Join(t.TempDir(), ".nexalware")
@@ -177,36 +177,48 @@ func TestWhatWasAllowedBeforeTheWebAsksAgain(t *testing.T) {
 	s.temp = nil
 	t.Cleanup(s.Close)
 	write(t, filepath.Join(dir, "a.txt"), "x")
-	write(t, filepath.Join(dir, "b.txt"), "x")
 	remove := byName(fileTools(s))["delete"]
-	if missing := s.Missing(needsOf(t, remove, `{"path":"a.txt"}`)); len(missing) != 0 {
-		t.Fatalf("an always answer did not hold before the web was read: %+v", missing)
-	}
 	_, other := s.resolve(t.TempDir())
 	s.Grant([]Need{{Kind: NeedNetwork, Place: "internet"}, {Kind: NeedChange, Place: other}})
-	if !s.networkAllowed() || !slices.Contains(s.changeFolders(), other) {
-		t.Fatal("the internet and another folder were not allowed for the task")
-	}
+
 	s.markWeb()
-	missing := s.Missing(needsOf(t, remove, `{"path":"a.txt"}`))
-	if len(missing) != 1 || !missing[0].AfterWeb || !strings.Contains(missing[0].Words, "read the web since") {
-		t.Fatalf("an always answer from before the web did not ask again: %+v", missing)
+
+	if missing := s.Missing(needsOf(t, remove, `{"path":"a.txt"}`)); len(missing) != 0 {
+		t.Errorf("an always answer asked again after the web: %+v", missing)
 	}
-	if CanSave(missing) {
-		t.Error("a question asked because of the web can be answered always")
+	if !slices.Contains(s.changeFolders(), other) {
+		t.Error("a folder allowed for the task asked again after the web")
 	}
 	if s.networkAllowed() {
 		t.Error("commands kept the internet allowed before the web was read")
 	}
-	if slices.Contains(s.changeFolders(), other) {
-		t.Error("commands may still change a folder allowed before the web was read")
+	internet := s.Missing([]Need{{Kind: NeedNetwork, Place: "internet", Words: "let commands use the internet"}})
+	if len(internet) != 1 || !strings.Contains(internet[0].Words, "read the web since") {
+		t.Fatalf("the internet did not ask again, saying why: %+v", internet)
 	}
-	if needs := needsOf(t, byName(fileTools(s))["write_file"], `{"path":"c.txt","content":"x"}`); CanSave(needs) {
-		t.Errorf("changing the starting folder after the web can be answered always: %+v", needs)
+	if needs := needsOf(t, byName(fileTools(s))["write_file"], `{"path":"c.txt","content":"x"}`); !CanSave(needs) {
+		t.Errorf("changing the starting folder after the web cannot be answered always: %+v", needs)
 	}
-	s.Grant(missing)
-	if missing := s.Missing(needsOf(t, remove, `{"path":"b.txt"}`)); len(missing) != 0 {
-		t.Errorf("a yes after the web did not cover the rest of the task: %+v", missing)
+	s.Grant(internet)
+	if !s.networkAllowed() {
+		t.Error("a yes after the web did not cover the rest of the task")
+	}
+}
+
+func TestAnAlwaysForTheInternetHoldsAfterTheWeb(t *testing.T) {
+	m := NewModule()
+	m.dataDir = filepath.Join(t.TempDir(), ".nexalware")
+	if err := WriteSaved(m.dataDir, []Saved{{Agent: "worker", Kind: NeedNetwork, Place: "internet", Words: "let commands use the internet"}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.Open(t.TempDir(), "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	s.markWeb()
+	if !s.networkAllowed() {
+		t.Error("an always answer for the internet asked again after the web")
 	}
 }
 

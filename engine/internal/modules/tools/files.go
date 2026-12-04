@@ -54,7 +54,7 @@ const pathParam = `{"type":"string","minLength":1,"maxLength":4096}`
 func fileTools(s *Session) []Tool {
 	f := &filesTool{s: s}
 	where := "Paths may be absolute, start with ~, or be relative to the starting folder " + s.Start() + "."
-	return []Tool{
+	list := []Tool{
 		{Name: "read_file", Touches: "files", Run: f.readFile, Needs: f.readNeeds("path"),
 			Description: "Reads a text file, a range of lines at a time. " + where,
 			Parameters: `{"type":"object","properties":{"path":` + pathParam + `,` +
@@ -111,6 +111,23 @@ func fileTools(s *Session) []Tool {
 		{Name: "delete", Touches: "files", Changes: true, Run: f.delete, Needs: f.deleteNeeds,
 			Description: "Deletes a file or folder by moving it to the trash, from where the person can restore it. Always asks the person first. " + where,
 			Parameters:  `{"type":"object","properties":{"path":` + pathParam + `},"required":["path"],"additionalProperties":false}`},
+	}
+	for i := range list {
+		list[i].Run = f.helpWithPrivate(list[i].Run)
+	}
+	return list
+}
+
+// helpWithPrivate wraps a file tool so that, when macOS keeps a folder private, the person is told
+// once how to allow it and System Settings is opened for them.
+func (f *filesTool) helpWithPrivate(run func(context.Context, json.RawMessage) (string, error)) func(context.Context, json.RawMessage) (string, error) {
+	return func(ctx context.Context, arguments json.RawMessage) (string, error) {
+		out, err := run(ctx, arguments)
+		var private privateError
+		if errors.As(err, &private) {
+			f.s.refuse(ctx, private.q)
+		}
+		return out, err
 	}
 }
 
@@ -993,6 +1010,9 @@ func (f *filesTool) plain(shown string, err error) error {
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("%s does not exist", name)
 	case errors.Is(err, fs.ErrPermission):
+		if q, ok := f.s.privateQuestion(filepath.Clean(shown)); ok && q.check() {
+			return privateError{q: q}
+		}
 		return fmt.Errorf("this computer does not allow access to %s", name)
 	case errors.Is(err, fs.ErrExist):
 		return fmt.Errorf("%s already exists", name)

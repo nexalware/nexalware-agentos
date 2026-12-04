@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sys
 import threading
@@ -20,7 +21,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
-from nexalware_agentos import _ask, _banner
+from nexalware_agentos import _ask, _banner, _typing
 from nexalware_agentos.errors import EngineUnavailableError, NexalwareError
 from nexalware_agentos.models import ImageInput, Labels, Message
 
@@ -45,7 +46,12 @@ NO_MEMORY = (
 HELP = """\
 **Talking with the agent**
 
-- Type a message and press **Enter**. End a line with `\\` to write more lines.
+- Type a message and press **Enter** to send it.
+- **Shift+Enter** starts a new line. If your terminal sends the message instead, use
+  **Option+Enter** (Mac) or **Alt+Enter**, or end the line with `\\`. In VS Code, Cursor or
+  Windsurf, type `/terminal-setup` once.
+- Pasted text arrives as one message, however many lines it has.
+- The up arrow brings back what you sent before.
 - **Ctrl+C** while it works stops its answer; at the prompt, press it twice to leave.
 
 **Commands**
@@ -55,6 +61,7 @@ HELP = """\
 | `/new` | Start a new conversation; the agent forgets this one |
 | `/cost` | What this conversation has cost so far |
 | `/help` | Show this help |
+| `/terminal-setup` | Make Shift+Enter start a new line in VS Code, Cursor or Windsurf |
 | `/exit` | Leave (also `/quit`, or Ctrl+D) |
 """
 _ACTIVITY = {
@@ -74,7 +81,8 @@ _ACTIVITY = {
     "web_fetch": "Reading a web page",
     "read_site": "Reading a website",
     "screenshot": "Taking a screenshot",
-    "record_screen": "Recording the screen",
+    "record_screen": "Starting a screen recording",
+    "stop_recording": "Stopping the screen recording",
     "read_clipboard": "Reading the clipboard",
     "write_clipboard": "Copying to the clipboard",
     "open": "Opening",
@@ -107,7 +115,9 @@ _HINTS = {
     "upstream_rate_limited": "The model's provider is busy. Try again in a minute.",
     "upstream_unavailable": "The model's provider is down. Try again in a minute.",
     "upstream_auth_failed": "The provider refused the key. Check it in .env.",
+    "upstream_timeout": "The model took too long to answer, so the task stopped.",
 }
+CARRY_ON = 'What it did so far is kept. Type "carry on" to continue from there.'
 
 
 def has_terminal() -> bool:
@@ -154,6 +164,7 @@ class Screen:
     Fields:
         console: Where everything is drawn.
         lock: Held while anything is printed, shared with :func:`ask_in_terminal`.
+        working: The agent is answering, so the spinner comes back after a question.
     """
 
     def __init__(self, console: Console, lock: threading.Lock) -> None:
@@ -168,6 +179,7 @@ class Screen:
         self._status: Status | None = None
         self._asking = 0
         self._state = threading.Lock()
+        self.working = False
 
     def busy(self, words: str) -> None:
         """Show a spinner with what the agent is doing, unless a question is on screen."""
@@ -194,11 +206,16 @@ class Screen:
             self.console.print(*things, **options)  # type: ignore[arg-type]
 
     def asking(self, start: bool) -> None:
-        """Note that a question starts or ends, stopping the spinner while it is on screen."""
+        """Note that a question starts or ends, pausing the spinner while it is on screen.
+
+        The spinner comes back when the question ends while the agent is still working.
+        """
         with self._state:
             self._asking += 1 if start else -1
         if start:
             self.quiet()
+        elif self.working:
+            self.busy("Carrying on")
 
     def approver(self, inner: Approver) -> Approver:
         """Wrap an approver so its question is never drawn over by the spinner."""
@@ -237,6 +254,15 @@ def _tilde(folder: str) -> str:
 DEFAULT_TITLE = "Nexalware AgentOS"
 TAGLINE = "The open-source operating system for AI agents"
 POWERED = "Powered by Nexalware AgentOS"
+DIFF_LINES = 20
+
+
+def _new_line_hint() -> str:
+    """The key for a new line: Shift+Enter, unless this editor's terminal needs setting up."""
+    folder = _typing.editor()
+    if folder and not _typing.has_shortcut(_typing.shortcuts_file(folder)):
+        return _typing.new_line_key()
+    return "Shift+Enter"
 
 
 def _header(agent: Agent, columns: int) -> list[RenderableType]:
@@ -249,6 +275,8 @@ def _header(agent: Agent, columns: int) -> list[RenderableType]:
     facts.add_row("Working in", _ask.safe_text(_tilde(agent.start_in_folder or os.getcwd())))
     facts.add_row("Model", _ask.safe_text(agent.model or "picked for you (nexalware/agent)"))
     keys = Text.assemble(
+        (_new_line_hint(), f"bold {YOU}"),
+        (" new line    ", "dim"),
         ("/help", f"bold {YOU}"),
         (" commands    ", "dim"),
         ("Ctrl+C", f"bold {YOU}"),
@@ -281,8 +309,13 @@ def _prompt(console: Console, mark: str) -> str:
             console.file.flush()
 
 
-def _read(console: Console) -> str | None:
-    """Read one message; a line ending in a backslash goes on to the next. None means leave."""
+def _read(console: Console, typing: _typing.Typing | None = None) -> str | None:
+    """Read one message, with the line editor when there is one. None means leave.
+
+    Without the line editor, a line ending in a backslash goes on to the next.
+    """
+    if typing is not None:
+        return typing.read(PROMPT).strip()
     lines: list[str] = []
     mark = PROMPT
     while True:
@@ -330,7 +363,7 @@ class Conversation:
             thread: An existing conversation to continue; a new one by default.
             console: Where the conversation is drawn.
         """
-        from nexalware_agentos.agents import _terminal_lock, ask_in_terminal
+        from nexalware_agentos.agents import _terminal_lock, ask_in_terminal, tell_in_terminal
 
         self.agent = agent
         self.screen = Screen(console, _terminal_lock)
@@ -341,7 +374,8 @@ class Conversation:
         self.spent = 0.0
         self.answers = 0
         self._approver = self.screen.approver(agent.approver or ask_in_terminal)
-        self._notifier = self.screen.notifier(agent.notifier) if agent.notifier else None
+        told = self._tell if agent.notifier is tell_in_terminal else agent.notifier
+        self._notifier = self.screen.notifier(told) if told else None
 
     @staticmethod
     def _new_thread() -> str:
@@ -370,6 +404,7 @@ class Conversation:
         )
         written = ""
         self._named = False
+        self.screen.working = True
         self.screen.busy("Thinking")
         try:
             with run:
@@ -412,6 +447,7 @@ class Conversation:
                 return
             self._failed(error)
         finally:
+            self.screen.working = False
             self.screen.quiet()
 
     def _name(self) -> None:
@@ -425,10 +461,44 @@ class Conversation:
         self._name()
         self.screen.show(Padding(Markdown(markdown), (0, 0, 0, 2)))
 
-    def _step(self, words: str) -> None:
+    def _step(self, words: str | Text) -> None:
         """Draw one thing the agent did, quietly, under its name."""
         self._name()
-        self.screen.show(Text.assemble(("  ⎿ ", "dim"), (words, "dim")))
+        shown = Text(words, style="dim") if isinstance(words, str) else words
+        self.screen.show(Text.assemble(("  ⎿ ", "dim"), shown))
+
+    def _tell(self, notice: Notice) -> None:
+        """Draw a notice from the engine: a command that ran, a changed file, or a message."""
+        width = max(self.screen.console.width - 12, 20)
+        if notice.kind == "command_ran":
+            first, more = _ask.first_line(notice.message, width)
+            words = Text.assemble(("Ran ", "dim"), (first, "bold"))
+            if more:
+                words.append(" " + _ask.more_lines(more), style="dim")
+            self._step(words)
+            return
+        if notice.kind == "file_changed":
+            words = Text(_ask.safe_text(notice.message), style="bold")
+            if notice.added or notice.removed:
+                words.append(f" +{notice.added}", style="green")
+                words.append(f" -{notice.removed}", style="red")
+            self._step(words)
+            lines = _ask.safe_text(notice.diff).splitlines()
+            for line in lines[:DIFF_LINES]:
+                mark = line[5:6]
+                style = {"+": "green", "-": "red"}.get(mark, "dim")
+                self.screen.show(
+                    Text("      " + line[:width], style=style), overflow="crop", no_wrap=True
+                )
+            if len(lines) > DIFF_LINES:
+                self.screen.show(
+                    Text("      " + _ask.more_lines(len(lines) - DIFF_LINES), style="dim")
+                )
+            return
+        self._name()
+        self.screen.show(
+            Padding(Text(_ask.safe_text(notice.message), style="yellow"), (0, 0, 0, 2))
+        )
 
     def _finished(self, reply: AgentReply, model: str) -> None:
         """Note the answer and draw its footer."""
@@ -444,6 +514,8 @@ class Conversation:
         hint = _HINTS.get(error.code, "")
         if isinstance(error, EngineUnavailableError):
             hint = "Start the engine with `nexalware agentos start`, then send your message again."
+        if self.remember and not isinstance(error, EngineUnavailableError):
+            hint = f"{hint} {CARRY_ON}".strip()
         self.screen.show(words)
         if hint:
             self.screen.show(Text(hint, style="dim"))
@@ -459,6 +531,8 @@ class Conversation:
             self.forget()
             self.thread = self._new_thread()
             self.screen.show(Text("Started a new conversation.", style="green"))
+        elif name == "/terminal-setup":
+            self.setup_terminal()
         elif name == "/cost":
             self.screen.show(
                 Text(
@@ -468,6 +542,50 @@ class Conversation:
         else:
             self.screen.show(Text(f"There is no {name} command; /help lists them.", style="yellow"))
         return True
+
+    def setup_terminal(self) -> None:
+        """Offer to make Shift+Enter start a new line in a VS Code-like editor's terminal."""
+        folder = _typing.editor()
+        if folder is None:
+            self.screen.show(
+                Text(
+                    "Shift+Enter starts a new line in most terminals. If it sends your message"
+                    f" here, use {_typing.new_line_key()} or end the line with \\ instead.",
+                    style="dim",
+                )
+            )
+            return
+        name = _typing.editor_name(folder)
+        path = _typing.shortcuts_file(folder)
+        if _typing.has_shortcut(path):
+            self.screen.show(
+                Text(f"{name} already starts a new line with Shift+Enter.", style="dim")
+            )
+            return
+        snippet = json.dumps(_typing.SHORTCUT, indent=2)
+        self.screen.show(
+            Text(
+                f"{name}'s terminal sends the same key for Shift+Enter as for Enter. This adds one"
+                f" keyboard shortcut to {_tilde(str(path))} so Shift+Enter starts a new line:"
+            ),
+            Padding(Text(snippet, style="dim"), (0, 0, 0, 2)),
+        )
+        with self.screen.lock:
+            answer = input("Add it? [y/N] ").strip().lower()
+        if answer not in ("y", "yes"):
+            self.screen.show(Text("Nothing was changed.", style="dim"))
+            return
+        if _typing.add_shortcut(path):
+            self.screen.show(Text("Added. Shift+Enter now starts a new line.", style="green"))
+            return
+        self.screen.show(
+            Text(
+                f"{_tilde(str(path))} has comments, so it was not changed. In {name}, open the"
+                ' Command Palette, choose "Preferences: Open Keyboard Shortcuts (JSON)" and paste'
+                " the shortcut above inside the [ ].",
+                style="yellow",
+            )
+        )
 
     def forget(self) -> None:
         """Delete the conversation from memory when the agent was not asked to remember."""
@@ -516,11 +634,12 @@ def talk(
         shown = first.text if isinstance(first, Message) else first
         chat.screen.show(you_said(shown))
         chat.ask(first, images, labels, user_secrets)
+    typing = _typing.Typing() if sys.stdin.isatty() and console.is_terminal else None
     leaving = False
     try:
         while True:
             try:
-                line = _read(console)
+                line = _read(console, typing)
             except KeyboardInterrupt:
                 if leaving:
                     break

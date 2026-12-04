@@ -193,3 +193,29 @@ func TestToolCallsAreBounded(t *testing.T) {
 		t.Fatal("an out-of-range stream index was accepted")
 	}
 }
+
+func TestAStreamSaysItStartedAndACutOffCallIsMarked(t *testing.T) {
+	up := newUpstream(t, sseReply(
+		`{"type":"message_start","message":{"id":"msg","model":"claude","usage":{"input_tokens":5}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu_1","name":"weather","input":{}}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"city\":\"Lag"}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":8192}}`,
+		`{"type":"message_stop"}`,
+	))
+	p := NewAnthropic(ProviderConfig{Name: "anthropic", BaseURL: up.server.URL, APIKey: "sk-ant"}, up.server.Client())
+
+	var events []Event
+	for event, err := range p.Stream(context.Background(), Request{Model: "claude", Messages: userSays("hi"), Tools: []ToolDef{weatherTool}}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event)
+	}
+
+	if len(events) != 2 || events[0].Text != "" || events[0].End != nil {
+		t.Fatalf("the stream did not say it started first: %+v", events)
+	}
+	if end := events[1].End; end == nil || !end.CutOff || len(end.ToolCalls) != 1 {
+		t.Fatalf("end = %+v", events[1].End)
+	}
+}

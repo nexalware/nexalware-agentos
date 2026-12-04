@@ -11,6 +11,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import sys
 import threading
 import warnings
@@ -358,7 +359,8 @@ class Approval:
     Attributes:
         approved: Run the call.
         reason: Why, told to the model when rejected and kept in the action log.
-        for_run: Also approve this tool for the rest of the run, where the request allows it.
+        for_run: Also approve this tool for the rest of the run, where the request allows it; when
+            the run has a thread, for the rest of that conversation.
         approver: Who decided, kept in the action log; the approver function's name by default.
         confirm_repeat: Approve a call that repeats one already done in this run.
         always: Approve, and allow what ``asks`` names for this agent in every later task on
@@ -429,7 +431,11 @@ def tell_in_terminal(notice: Notice) -> None:
         return f"\033[{code}m{text}\033[0m" if color else text
 
     if notice.kind == "command_ran":
-        text = f"{paint('●', '36')} Ran {paint(notice.message, '1')}"
+        width = max(shutil.get_terminal_size((100, 24)).columns - 8, 20)
+        first, more = _ask.first_line(notice.message, width)
+        text = f"{paint('●', '36')} Ran {paint(first, '1')}"
+        if more:
+            text += " " + paint(_ask.more_lines(more), "2")
     elif notice.kind == "file_changed":
         counts = f" (+{notice.added} -{notice.removed})" if notice.added or notice.removed else ""
         text = f"{paint('●', '32')} {notice.message}{paint(counts, '2')}"
@@ -450,9 +456,10 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
     """Ask the person at the terminal whether a tool may run: an approver ready to use.
 
     It says what the agent wants to do and the exact call, and offers yes once, yes for the rest
-    of the task, yes always (typed in full, as it lasts beyond this task), no, and no for the rest
-    of the task. Pressing Enter, or having no terminal, is no. Questions from crew agents working at
-    the same time are asked one after another.
+    of the task (of the conversation, when it has a thread), yes always (typed in full, as it
+    lasts beyond this task), no, and no for the rest of the task. Pressing Enter, or having no
+    terminal, is no. Questions from crew agents working at the same time are asked one after
+    another. After the answer, one line says what it allowed and that the agent carries on.
 
     Args:
         request: The call waiting for a decision.
@@ -466,7 +473,7 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
     choices = [("y", "yes, this once")]
     if request.can_approve_for_run:
         same = "the same again" if request.asks else f"every {request.tool} call"
-        choices.append(("a", f"yes, and to {same} for the rest of this task"))
+        choices.append(("a", f"yes, and to {same} for the rest of this {_lasts(request)}"))
     if request.can_approve_always:
         choices.append(
             (
@@ -508,12 +515,50 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
             if interactive:
                 print(text, flush=True)
     if answer in ("y", "yes"):
-        return Approval(True, approver="terminal", confirm_repeat=request.repeat)
-    if answer == "a" and request.can_approve_for_run:
-        return Approval(True, for_run=True, approver="terminal")
-    if answer == "always" and request.can_approve_always:
-        return Approval(True, always=True, approver="terminal")
-    return Approval(False, for_run=answer == "x", reason="the person said no", approver="terminal")
+        decision = Approval(True, approver="terminal", confirm_repeat=request.repeat)
+    elif answer == "a" and request.can_approve_for_run:
+        decision = Approval(True, for_run=True, approver="terminal")
+    elif answer == "always" and request.can_approve_always:
+        decision = Approval(True, always=True, approver="terminal")
+    else:
+        decision = Approval(
+            False, for_run=answer == "x", reason="the person said no", approver="terminal"
+        )
+    with _terminal_lock:
+        print(_said(decision, request, style), flush=True)
+    return decision
+
+
+def _lasts(request: ApprovalRequest) -> str:
+    """How long a yes for the rest lasts: the whole conversation when the task has a thread."""
+    return "conversation" if request.thread else "task"
+
+
+def _said(decision: Approval, request: ApprovalRequest, style: _ask.Style) -> str:
+    """Tell the person what their answer does next, so they know the agent heard it.
+
+    Args:
+        decision: The person's answer.
+        request: The call it answers.
+        style: Colour codes to use.
+
+    Returns:
+        One line: what was allowed or declined, and that the agent carries on.
+    """
+    if decision.approved:
+        if decision.always:
+            scope = " always, for this agent on this computer"
+        elif decision.for_run:
+            scope = f" for the rest of this {_lasts(request)}"
+        else:
+            scope = ""
+        return style.paint("1;32", "\u2713 Allowed") + scope + ". The agent is carrying on."
+    scope = f" every {request.tool} call for the rest of this task" if decision.for_run else ""
+    return (
+        style.paint("1;31", "\u2717 Declined")
+        + scope
+        + ". The agent is told and carries on without it."
+    )
 
 
 @dataclass(frozen=True, slots=True)

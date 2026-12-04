@@ -110,3 +110,32 @@ func TestTheSystemsNoIsRespected(t *testing.T) {
 		t.Errorf("another app was blocked too: %s, %v", out, err)
 	}
 }
+
+func TestThePersonIsThankedOnceMacOSHasItsAnswer(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS asks in its own windows")
+	}
+	tools, _, _ := sandboxed(t)
+	t.Setenv("__CFBundleIdentifier", "com.apple.Terminal")
+	was := questionWait
+	questionWait = 100 * time.Millisecond
+	t.Cleanup(func() { questionWait = was })
+	var mu sync.Mutex
+	var told []string
+	ctx := WithTell(t.Context(), func(m string) {
+		mu.Lock()
+		told = append(told, m)
+		mu.Unlock()
+	})
+	fake := `osascript() { sleep 1; echo ok; }; osascript -e 'tell application "Safari" to activate'`
+
+	if _, err := tools["run_command"].Run(ctx, json.RawMessage(args(map[string]any{"command": fake}))); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(told) != 2 || !strings.Contains(told[0], "please answer it") || !strings.Contains(told[1], "carrying on") {
+		t.Errorf("the person was told %q", told)
+	}
+}

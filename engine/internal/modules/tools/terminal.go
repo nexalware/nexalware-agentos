@@ -247,26 +247,38 @@ func (t *terminal) needs(arguments json.RawMessage) ([]Need, error) {
 		return nil, fmt.Errorf("this needs an administrator (%s), and the engine never acts as one or types passwords. "+
 			"Show the person the exact command and ask them to run it themselves, then carry on", admin)
 	}
-	shown := "`" + clip(c.Command, 300) + "`"
+	full := "`" + clip(c.Command, 300) + "`"
+	said := false
+	shown := func(again string) string {
+		if said {
+			return again
+		}
+		said = true
+		return full
+	}
 	var needs []Need
 	if t.s.boxed() == noSandbox {
-		needs = append(needs, Need{Kind: NeedCommand, Place: programs(c.Command)[0][0], Words: "run " + shown + " in " + t.s.tilde(folder)})
+		needs = append(needs, Need{Kind: NeedCommand, Place: programs(c.Command)[0][0], Words: "run " + shown("it") + " in " + t.s.tilde(folder)})
 	}
 	if installs {
-		words := "install software with " + shown
+		words := "install software with " + shown("this command")
 		if what, with := installing(c.Command); with != "" {
-			words = "install " + what + " with " + with + " (" + shown + ")"
+			words = "install " + what + " with " + with + " (" + shown("this command") + ")"
 		}
 		needs = append(needs, Need{Kind: NeedInstall, Words: words + "; it runs outside the sandbox, with the internet"})
 	}
 	if deletes {
-		needs = append(needs, Need{Kind: NeedDelete, Place: folder, Words: "run " + shown + " in " + t.s.tilde(folder) + ", which deletes files"})
+		needs = append(needs, Need{Kind: NeedDelete, Place: folder, Words: "run " + shown("it") + " in " + t.s.tilde(folder) + ", which deletes files"})
 	}
 	if t.s.boxed() != noSandbox && t.s.free && t.s.webRead() {
-		needs = append(needs, t.s.afterWeb("run "+shown+" in "+t.s.tilde(folder)))
+		needs = append(needs, t.s.afterWeb("run "+shown("it")+" in "+t.s.tilde(folder)))
 	}
 	if c.Network && !installs && t.s.boxed() != noSandbox {
-		needs = append(needs, Need{Kind: NeedNetwork, Place: "internet", Words: "let commands use the internet, starting with " + shown})
+		words := "let it use the internet"
+		if !said {
+			words = "let commands use the internet, starting with " + shown("")
+		}
+		needs = append(needs, Need{Kind: NeedNetwork, Place: "internet", Words: words})
 	}
 	for _, name := range c.WriteFolders {
 		n, err := t.folderNeed(name)
@@ -314,7 +326,7 @@ func (t *terminal) launch(ctx context.Context, arguments json.RawMessage) (*exec
 	if err := t.s.allowed(ctx, needs); err != nil {
 		return nil, c, err
 	}
-	if q := t.s.refusedBefore(questions(c.Command)); q != nil {
+	if q := t.s.refusedBefore(append(questions(c.Command), t.s.privateIn(c.Command)...)); q != nil {
 		return nil, c, fmt.Errorf("not run: %s", refusedNote(*q))
 	}
 	showChange(ctx, Change{Action: "ran", Path: clip(c.Command, 500)})
@@ -474,8 +486,8 @@ func (t *terminal) run(ctx context.Context, arguments json.RawMessage) (string, 
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("the command could not start: %v", err)
 	}
-	asked := questions(c.Command)
-	stopWatching := watchQuestions(ctx, asked)
+	asked := append(questions(c.Command), t.s.privateIn(c.Command)...)
+	stopWatching := sync.OnceValue(watchQuestions(ctx, asked))
 	defer stopWatching()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -498,8 +510,11 @@ func (t *terminal) run(ctx context.Context, arguments json.RawMessage) (string, 
 	if ended != "" {
 		answer["stopped"] = ended
 	}
-	if note := t.s.osRefused(ctx, asked, out.String()); note != "" {
-		answer["note"] = note
+	told := stopWatching()
+	refused := t.s.osRefused(ctx, asked, out.String())
+	answered(ctx, told, refused)
+	if refused != "" {
+		answer["note"] = refused
 	} else if note := removeCreated(absent); note != "" {
 		answer["note"] = note
 	} else if note := t.hint(out.String(), c); note != "" {

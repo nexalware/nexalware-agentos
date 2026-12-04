@@ -966,3 +966,56 @@ func TestHistoryBudgetFollowsTheSmallestModel(t *testing.T) {
 		t.Fatalf("unknown model: %d", got)
 	}
 }
+
+func TestACallCutOffBySizeIsNotRunAndTheModelIsTold(t *testing.T) {
+	ran := 0
+	h := newHarness(t, func(req models.Request) (models.Completion, error) {
+		if toolResults(req) == 0 {
+			return models.Completion{Usage: usage(), FinishReason: models.FinishToolCalls, CutOff: true, ToolCalls: []models.ToolCall{
+				{ID: "a", Name: "weather", Arguments: `{"city":"Lagos"}`},
+				{ID: "b", Name: "weather", Arguments: `{"city":"Ab`},
+			}}, nil
+		}
+		return models.Completion{Text: "Done.", FinishReason: models.FinishStop, Usage: usage()}, nil
+	}, say("unused"))
+	tools := map[string]toolFunc{"weather": func(string) (string, error) { ran++; return `{"temp_c":31}`, nil }}
+
+	out := drive(startIn(t, t.Context(), h, agentSpec("writer", "weather"), "Weather?", ""), tools)
+
+	if out.err != nil || ran != 1 {
+		t.Fatalf("err %v, ran %d times", out.err, ran)
+	}
+	last := h.alpha.requests()[1].Messages
+	if note := last[len(last)-1]; note.ToolCallID != "b" || !strings.Contains(note.Text(), "cut off") || !strings.Contains(note.Text(), "in parts") {
+		t.Fatalf("the model was told %+v", note)
+	}
+}
+
+func TestAStoppedTaskIsRememberedSoItCanCarryOn(t *testing.T) {
+	h := newHarness(t, func(req models.Request) (models.Completion, error) {
+		if toolResults(req) == 0 {
+			return models.Completion{Text: "Making the folder.", Usage: usage(), ToolCalls: []models.ToolCall{{ID: "m1", Name: "weather", Arguments: `{"city":"Lagos"}`}}}, nil
+		}
+		return models.Completion{}, models.Fail(models.CodeUnavailable, "the provider is down")
+	}, func(models.Request) (models.Completion, error) {
+		return models.Completion{}, models.Fail(models.CodeUnavailable, "the provider is down")
+	})
+	withMemory(t, h, memory.Settings{})
+	a := agentSpec("builder", "weather")
+	a.Memory = true
+	tools := map[string]toolFunc{"weather": weather}
+
+	first := drive(startIn(t, t.Context(), h, a, "Build the interlace project", "chat-9"), tools)
+	h.alpha.reply = say("Carrying on.")
+	second := drive(startIn(t, t.Context(), h, a, "Carry on", "chat-9"), tools)
+
+	if first.err == nil || second.err != nil {
+		t.Fatalf("errors: %v, %v", first.err, second.err)
+	}
+	seen := h.alpha.requests()
+	got := texts(seen[len(seen)-1])
+	if len(got) != 5 || got[0] != "user:Build the interlace project" || got[1] != "assistant:Making the folder." ||
+		!strings.HasPrefix(got[3], "assistant:I stopped before finishing this (the provider is down)") || got[4] != "user:Carry on" {
+		t.Fatalf("the next run saw %q", got)
+	}
+}

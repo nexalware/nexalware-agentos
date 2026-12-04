@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pydoc
+import re
 import shutil
 import sys
 import unicodedata
@@ -14,6 +15,7 @@ from typing import Any, Literal, TextIO
 
 PREVIEW_LINES = 40
 BLOCK_LINES = 12
+SHORT_COMMAND = 60
 LEAST_LINES = 3
 _HIDDEN = {"​", "‌", "‍", "⁠", "﻿"}
 _COMMANDS = {"run_command", "start_command"}
@@ -60,6 +62,56 @@ def safe_text(text: str) -> str:
         else:
             out.append(char)
     return "".join(out)
+
+
+def first_line(text: str, width: int) -> tuple[str, int]:
+    """The first line of a long text, cut to fit a width, and how many more lines it has.
+
+    Args:
+        text: Text such as a command, from the agent.
+        width: The most characters to keep.
+
+    Returns:
+        The first line that is not blank, made safe to print, and the number of lines after it.
+    """
+    lines = [line for line in safe_text(text).splitlines() if line.strip()] or [""]
+    first = lines[0].strip()
+    if len(first) > width:
+        first = first[: max(width - 1, 1)] + "\u2026"
+    return first, len(lines) - 1
+
+
+def more_lines(count: int) -> str:
+    """Say how many lines are not shown, e.g. ``(+3 more lines)``; empty for none."""
+    if count <= 0:
+        return ""
+    return f"(+{count} more line{'s' if count != 1 else ''})"
+
+
+def _short_command_in(wants: str, command: str, width: int = SHORT_COMMAND) -> str:
+    """Shorten the command quoted in what the agent wants, when it is printed in full below.
+
+    Args:
+        wants: What the agent asks to do, with the command in backticks.
+        command: The exact command, which the question shows in full under it.
+        width: The most characters of the command to keep.
+
+    Returns:
+        The words with each long quote of the command cut to its first line.
+    """
+
+    def shorten(match: re.Match[str]) -> str:
+        quoted = match.group(1)
+        if not command.startswith(quoted.removesuffix("\u2026")):
+            return match.group(0)
+        if len(quoted) <= width and "\n" not in quoted:
+            return match.group(0)
+        first, _ = first_line(command, width)
+        if not first.endswith("\u2026"):
+            first += "\u2026"
+        return f"`{first}`"
+
+    return re.sub(r"`([^`]+)`", shorten, wants)
 
 
 class Style:
@@ -406,6 +458,9 @@ def question(
     rule = style.paint(colour, "─" * width)
     title = style.paint(colour, ("CAREFUL: " if risky else "") + title)
     body, cut = _render(parts_of(tool, arguments), style, full)
+    command = arguments.get("command")
+    if isinstance(command, str) and command:
+        wants = _short_command_in(wants, command)
     lines = [
         "",
         rule,
