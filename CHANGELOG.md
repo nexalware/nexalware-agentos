@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.2.0a3] - 2026-12-04
+
 ### Added
 - `agent.run()` with no message opens a conversation in the terminal, like a chat: the person types, the agent answers and remembers, until `/exit`. `agent.run("task", keep_talking=True)` starts with a task and then keeps talking. Answers are drawn as formatted text (headings, lists, tables, coloured code), steps show as they happen, and each answer ends with its model, steps and cost. Ctrl+C stops an answer; `/new`, `/cost`, `/help` and `/exit` are built in. With no approver, questions are asked in the terminal. The conversation is forgotten on leaving unless the agent has `memory=True`. With no person at a terminal it raises an error at once instead of waiting.
 - `Agent(title=...)` names the conversation screen; "Nexalware AgentOS" by default.
