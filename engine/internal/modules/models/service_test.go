@@ -243,6 +243,26 @@ func TestRejectedRequestIsNotRetried(t *testing.T) {
 	}
 }
 
+func TestTooLargeForOneProviderFallsBackAndLogsWhy(t *testing.T) {
+	tooLarge := statusError("beta", http.StatusRequestEntityTooLarge, 0)
+	tooLarge.Detail = "Request too large: tokens per minute limit 8000, requested 15206"
+	b := &fake{name: "beta", err: tooLarge}
+	g := &fake{name: "gamma", pieces: []string{"g"}}
+	h := newHarness(t, testCatalog(), providers(b, g), 0)
+
+	res, err := h.service.Chat(context.Background(), ChatInput{Model: "nexalware/standard", Messages: userSays("hi")})
+
+	if err != nil || res.Model != "gamma/std" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(h.logs.String(), `"provider_reason":"Request too large: tokens per minute limit 8000, requested 15206"`) {
+		t.Errorf("the provider's reason was not logged: %s", h.logs.String())
+	}
+	if h.health.SkipReason("beta", "beta/std") != "" {
+		t.Error("a request that was too large paused the provider for everyone")
+	}
+}
+
 func TestHangingProviderLeavesTimeForFallback(t *testing.T) {
 	b := &fake{name: "beta", delay: 5 * time.Second}
 	g := &fake{name: "gamma", pieces: []string{"g"}}

@@ -271,28 +271,28 @@ func (Effect) EnumDescriptor() ([]byte, []int) {
 type ProgressKind int32
 
 const (
-	ProgressKind_PROGRESS_KIND_UNSPECIFIED      ProgressKind = 0
-	ProgressKind_PROGRESS_KIND_HELPER_STARTED   ProgressKind = 1
-	ProgressKind_PROGRESS_KIND_HELPER_FINISHED  ProgressKind = 2
-	ProgressKind_PROGRESS_KIND_HELPER_FAILED    ProgressKind = 3
-	ProgressKind_PROGRESS_KIND_HELPER_CANCELLED ProgressKind = 4
-	ProgressKind_PROGRESS_KIND_TOOL_STARTED     ProgressKind = 5
-	ProgressKind_PROGRESS_KIND_TOOL_FINISHED    ProgressKind = 6
-	ProgressKind_PROGRESS_KIND_MESSAGE_RECEIVED ProgressKind = 7
-	ProgressKind_PROGRESS_KIND_MESSAGE_REFUSED  ProgressKind = 8
-	ProgressKind_PROGRESS_KIND_SYSTEM_ASKING    ProgressKind = 9
-	ProgressKind_PROGRESS_KIND_FILE_CHANGED     ProgressKind = 10
-	ProgressKind_PROGRESS_KIND_COMMAND_RAN      ProgressKind = 11
+	ProgressKind_PROGRESS_KIND_UNSPECIFIED          ProgressKind = 0
+	ProgressKind_PROGRESS_KIND_CREW_AGENT_STARTED   ProgressKind = 1
+	ProgressKind_PROGRESS_KIND_CREW_AGENT_FINISHED  ProgressKind = 2
+	ProgressKind_PROGRESS_KIND_CREW_AGENT_FAILED    ProgressKind = 3
+	ProgressKind_PROGRESS_KIND_CREW_AGENT_CANCELLED ProgressKind = 4
+	ProgressKind_PROGRESS_KIND_TOOL_STARTED         ProgressKind = 5
+	ProgressKind_PROGRESS_KIND_TOOL_FINISHED        ProgressKind = 6
+	ProgressKind_PROGRESS_KIND_MESSAGE_RECEIVED     ProgressKind = 7
+	ProgressKind_PROGRESS_KIND_MESSAGE_REFUSED      ProgressKind = 8
+	ProgressKind_PROGRESS_KIND_SYSTEM_ASKING        ProgressKind = 9
+	ProgressKind_PROGRESS_KIND_FILE_CHANGED         ProgressKind = 10
+	ProgressKind_PROGRESS_KIND_COMMAND_RAN          ProgressKind = 11
 )
 
 // Enum value maps for ProgressKind.
 var (
 	ProgressKind_name = map[int32]string{
 		0:  "PROGRESS_KIND_UNSPECIFIED",
-		1:  "PROGRESS_KIND_HELPER_STARTED",
-		2:  "PROGRESS_KIND_HELPER_FINISHED",
-		3:  "PROGRESS_KIND_HELPER_FAILED",
-		4:  "PROGRESS_KIND_HELPER_CANCELLED",
+		1:  "PROGRESS_KIND_CREW_AGENT_STARTED",
+		2:  "PROGRESS_KIND_CREW_AGENT_FINISHED",
+		3:  "PROGRESS_KIND_CREW_AGENT_FAILED",
+		4:  "PROGRESS_KIND_CREW_AGENT_CANCELLED",
 		5:  "PROGRESS_KIND_TOOL_STARTED",
 		6:  "PROGRESS_KIND_TOOL_FINISHED",
 		7:  "PROGRESS_KIND_MESSAGE_RECEIVED",
@@ -302,18 +302,18 @@ var (
 		11: "PROGRESS_KIND_COMMAND_RAN",
 	}
 	ProgressKind_value = map[string]int32{
-		"PROGRESS_KIND_UNSPECIFIED":      0,
-		"PROGRESS_KIND_HELPER_STARTED":   1,
-		"PROGRESS_KIND_HELPER_FINISHED":  2,
-		"PROGRESS_KIND_HELPER_FAILED":    3,
-		"PROGRESS_KIND_HELPER_CANCELLED": 4,
-		"PROGRESS_KIND_TOOL_STARTED":     5,
-		"PROGRESS_KIND_TOOL_FINISHED":    6,
-		"PROGRESS_KIND_MESSAGE_RECEIVED": 7,
-		"PROGRESS_KIND_MESSAGE_REFUSED":  8,
-		"PROGRESS_KIND_SYSTEM_ASKING":    9,
-		"PROGRESS_KIND_FILE_CHANGED":     10,
-		"PROGRESS_KIND_COMMAND_RAN":      11,
+		"PROGRESS_KIND_UNSPECIFIED":          0,
+		"PROGRESS_KIND_CREW_AGENT_STARTED":   1,
+		"PROGRESS_KIND_CREW_AGENT_FINISHED":  2,
+		"PROGRESS_KIND_CREW_AGENT_FAILED":    3,
+		"PROGRESS_KIND_CREW_AGENT_CANCELLED": 4,
+		"PROGRESS_KIND_TOOL_STARTED":         5,
+		"PROGRESS_KIND_TOOL_FINISHED":        6,
+		"PROGRESS_KIND_MESSAGE_RECEIVED":     7,
+		"PROGRESS_KIND_MESSAGE_REFUSED":      8,
+		"PROGRESS_KIND_SYSTEM_ASKING":        9,
+		"PROGRESS_KIND_FILE_CHANGED":         10,
+		"PROGRESS_KIND_COMMAND_RAN":          11,
 	}
 )
 
@@ -344,56 +344,56 @@ func (ProgressKind) EnumDescriptor() ([]byte, []int) {
 	return file_nexalware_agentos_v1_engine_proto_rawDescGZIP(), []int{4}
 }
 
-// HelperOutcome is how a helper ended.
-type HelperOutcome int32
+// CrewAgentOutcome is how a crew agent ended.
+type CrewAgentOutcome int32
 
 const (
-	HelperOutcome_HELPER_OUTCOME_UNSPECIFIED HelperOutcome = 0
-	HelperOutcome_HELPER_OUTCOME_COMPLETED   HelperOutcome = 1
-	HelperOutcome_HELPER_OUTCOME_FAILED      HelperOutcome = 2
-	HelperOutcome_HELPER_OUTCOME_CANCELLED   HelperOutcome = 3
+	CrewAgentOutcome_CREW_AGENT_OUTCOME_UNSPECIFIED CrewAgentOutcome = 0
+	CrewAgentOutcome_CREW_AGENT_OUTCOME_COMPLETED   CrewAgentOutcome = 1
+	CrewAgentOutcome_CREW_AGENT_OUTCOME_FAILED      CrewAgentOutcome = 2
+	CrewAgentOutcome_CREW_AGENT_OUTCOME_CANCELLED   CrewAgentOutcome = 3
 )
 
-// Enum value maps for HelperOutcome.
+// Enum value maps for CrewAgentOutcome.
 var (
-	HelperOutcome_name = map[int32]string{
-		0: "HELPER_OUTCOME_UNSPECIFIED",
-		1: "HELPER_OUTCOME_COMPLETED",
-		2: "HELPER_OUTCOME_FAILED",
-		3: "HELPER_OUTCOME_CANCELLED",
+	CrewAgentOutcome_name = map[int32]string{
+		0: "CREW_AGENT_OUTCOME_UNSPECIFIED",
+		1: "CREW_AGENT_OUTCOME_COMPLETED",
+		2: "CREW_AGENT_OUTCOME_FAILED",
+		3: "CREW_AGENT_OUTCOME_CANCELLED",
 	}
-	HelperOutcome_value = map[string]int32{
-		"HELPER_OUTCOME_UNSPECIFIED": 0,
-		"HELPER_OUTCOME_COMPLETED":   1,
-		"HELPER_OUTCOME_FAILED":      2,
-		"HELPER_OUTCOME_CANCELLED":   3,
+	CrewAgentOutcome_value = map[string]int32{
+		"CREW_AGENT_OUTCOME_UNSPECIFIED": 0,
+		"CREW_AGENT_OUTCOME_COMPLETED":   1,
+		"CREW_AGENT_OUTCOME_FAILED":      2,
+		"CREW_AGENT_OUTCOME_CANCELLED":   3,
 	}
 )
 
-func (x HelperOutcome) Enum() *HelperOutcome {
-	p := new(HelperOutcome)
+func (x CrewAgentOutcome) Enum() *CrewAgentOutcome {
+	p := new(CrewAgentOutcome)
 	*p = x
 	return p
 }
 
-func (x HelperOutcome) String() string {
+func (x CrewAgentOutcome) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (HelperOutcome) Descriptor() protoreflect.EnumDescriptor {
+func (CrewAgentOutcome) Descriptor() protoreflect.EnumDescriptor {
 	return file_nexalware_agentos_v1_engine_proto_enumTypes[5].Descriptor()
 }
 
-func (HelperOutcome) Type() protoreflect.EnumType {
+func (CrewAgentOutcome) Type() protoreflect.EnumType {
 	return &file_nexalware_agentos_v1_engine_proto_enumTypes[5]
 }
 
-func (x HelperOutcome) Number() protoreflect.EnumNumber {
+func (x CrewAgentOutcome) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use HelperOutcome.Descriptor instead.
-func (HelperOutcome) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use CrewAgentOutcome.Descriptor instead.
+func (CrewAgentOutcome) EnumDescriptor() ([]byte, []int) {
 	return file_nexalware_agentos_v1_engine_proto_rawDescGZIP(), []int{5}
 }
 
@@ -3319,7 +3319,7 @@ func (x *StartRun) GetUserSecrets() map[string]string {
 //	name: 1-64 letters, digits, - or _; names memory and logs.
 //	model: A model or tier; empty means "nexalware/agent".
 //	memory: Keep the thread's history in the owner's memory store.
-//	helpers: How many helpers may run at once; unset means 4, 0 turns them off, at most 16.
+//	crew_agents: How many crew agents may run at once; unset means 4, 0 turns them off, at most 16.
 type AgentSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -3328,7 +3328,7 @@ type AgentSpec struct {
 	Memory        bool                   `protobuf:"varint,4,opt,name=memory,proto3" json:"memory,omitempty"`
 	Limits        *AgentLimits           `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
 	Tools         []*ToolSpec            `protobuf:"bytes,6,rep,name=tools,proto3" json:"tools,omitempty"`
-	Helpers       *int32                 `protobuf:"varint,7,opt,name=helpers,proto3,oneof" json:"helpers,omitempty"`
+	CrewAgents    *int32                 `protobuf:"varint,7,opt,name=crew_agents,json=crewAgents,proto3,oneof" json:"crew_agents,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3405,9 +3405,9 @@ func (x *AgentSpec) GetTools() []*ToolSpec {
 	return nil
 }
 
-func (x *AgentSpec) GetHelpers() int32 {
-	if x != nil && x.Helpers != nil {
-		return *x.Helpers
+func (x *AgentSpec) GetCrewAgents() int32 {
+	if x != nil && x.CrewAgents != nil {
+		return *x.CrewAgents
 	}
 	return 0
 }
@@ -3418,7 +3418,7 @@ func (x *AgentSpec) GetHelpers() int32 {
 //
 //	max_steps: Model calls per run; default 8.
 //	timeout_seconds: The whole run, tools included, time waiting for approval excluded; default 120.
-//	max_cost_usd: Total cost, helpers included; unset means no limit.
+//	max_cost_usd: Total cost, crew agents included; unset means no limit.
 //	approval_timeout_seconds: How long to wait for each approval; default 300, at most 3600.
 type AgentLimits struct {
 	state                  protoimpl.MessageState `protogen:"open.v1"`
@@ -4275,7 +4275,7 @@ func (x *ApprovalDecision) GetAlways() bool {
 	return false
 }
 
-// CancelRun stops the run and every helper.
+// CancelRun stops the run and every crew agent.
 type CancelRun struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -4560,14 +4560,14 @@ func (x *SignInRequired) GetUser() string {
 // Fields:
 //
 //	model: The model that leads the run; it may change on fallback.
-//	helpers: Helpers allowed at once; 0 when off or the model cannot lead them.
+//	crew_agents: Crew agents allowed at once; 0 when off or the model cannot lead them.
 //	advice: Plain words for the developer, never the end user, e.g. that the model cannot
-//	  lead helpers and what to use instead; empty when there is nothing to say.
+//	  lead crew agents and what to use instead; empty when there is nothing to say.
 type RunStarted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	Model         string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
-	Helpers       int32                  `protobuf:"varint,3,opt,name=helpers,proto3" json:"helpers,omitempty"`
+	CrewAgents    int32                  `protobuf:"varint,3,opt,name=crew_agents,json=crewAgents,proto3" json:"crew_agents,omitempty"`
 	Advice        string                 `protobuf:"bytes,4,opt,name=advice,proto3" json:"advice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4617,9 +4617,9 @@ func (x *RunStarted) GetModel() string {
 	return ""
 }
 
-func (x *RunStarted) GetHelpers() int32 {
+func (x *RunStarted) GetCrewAgents() int32 {
 	if x != nil {
-		return x.Helpers
+		return x.CrewAgents
 	}
 	return 0
 }
@@ -4635,10 +4635,10 @@ func (x *RunStarted) GetAdvice() string {
 //
 // Fields:
 //
-//	run_id: The run it is about: the agent's or a helper's.
-//	parent_run_id: The agent's run when run_id is a helper.
-//	task: A helper's task, in a few words.
-//	message: e.g. "Started a helper: Nigeria"; never technical details, except the command of
+//	run_id: The run it is about: the agent's or a crew agent's.
+//	parent_run_id: The agent's run when run_id is a crew agent.
+//	task: A crew agent's task, in a few words.
+//	message: e.g. "Started a crew agent: Nigeria"; never technical details, except the command of
 //	  COMMAND_RAN.
 //	path: FILE_CHANGED: the file or folder, from the starting folder when inside it, else with the
 //	  home folder as ~.
@@ -4765,7 +4765,7 @@ func (x *Progress) GetRemoved() int32 {
 //
 // Fields:
 //
-//	run_id: The run that asked: the agent's or a helper's.
+//	run_id: The run that asked: the agent's or a crew agent's.
 //	arguments_json: Already checked against the tool's JSON Schema.
 //	idempotency_key: The same for a retried call, so it can be recognised.
 //	timeout_seconds: The SDK should answer within this time.
@@ -5027,16 +5027,16 @@ func (x *ApprovalRequired) GetCanApproveAlways() bool {
 	return false
 }
 
-// HelperSummary is one helper's task, outcome, time and cost.
+// CrewAgentSummary is one crew agent's task, outcome, time and cost.
 //
 // Fields:
 //
 //	cost_usd: 0 with cost_known false when a model has no price.
-type HelperSummary struct {
+type CrewAgentSummary struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	Task          string                 `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
-	Outcome       HelperOutcome          `protobuf:"varint,3,opt,name=outcome,proto3,enum=nexalware.agentos.v1.HelperOutcome" json:"outcome,omitempty"`
+	Outcome       CrewAgentOutcome       `protobuf:"varint,3,opt,name=outcome,proto3,enum=nexalware.agentos.v1.CrewAgentOutcome" json:"outcome,omitempty"`
 	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
 	Seconds       float64                `protobuf:"fixed64,5,opt,name=seconds,proto3" json:"seconds,omitempty"`
 	Usage         *Usage                 `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
@@ -5046,20 +5046,20 @@ type HelperSummary struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *HelperSummary) Reset() {
-	*x = HelperSummary{}
+func (x *CrewAgentSummary) Reset() {
+	*x = CrewAgentSummary{}
 	mi := &file_nexalware_agentos_v1_engine_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *HelperSummary) String() string {
+func (x *CrewAgentSummary) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*HelperSummary) ProtoMessage() {}
+func (*CrewAgentSummary) ProtoMessage() {}
 
-func (x *HelperSummary) ProtoReflect() protoreflect.Message {
+func (x *CrewAgentSummary) ProtoReflect() protoreflect.Message {
 	mi := &file_nexalware_agentos_v1_engine_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -5071,61 +5071,61 @@ func (x *HelperSummary) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use HelperSummary.ProtoReflect.Descriptor instead.
-func (*HelperSummary) Descriptor() ([]byte, []int) {
+// Deprecated: Use CrewAgentSummary.ProtoReflect.Descriptor instead.
+func (*CrewAgentSummary) Descriptor() ([]byte, []int) {
 	return file_nexalware_agentos_v1_engine_proto_rawDescGZIP(), []int{54}
 }
 
-func (x *HelperSummary) GetRunId() string {
+func (x *CrewAgentSummary) GetRunId() string {
 	if x != nil {
 		return x.RunId
 	}
 	return ""
 }
 
-func (x *HelperSummary) GetTask() string {
+func (x *CrewAgentSummary) GetTask() string {
 	if x != nil {
 		return x.Task
 	}
 	return ""
 }
 
-func (x *HelperSummary) GetOutcome() HelperOutcome {
+func (x *CrewAgentSummary) GetOutcome() CrewAgentOutcome {
 	if x != nil {
 		return x.Outcome
 	}
-	return HelperOutcome_HELPER_OUTCOME_UNSPECIFIED
+	return CrewAgentOutcome_CREW_AGENT_OUTCOME_UNSPECIFIED
 }
 
-func (x *HelperSummary) GetModel() string {
+func (x *CrewAgentSummary) GetModel() string {
 	if x != nil {
 		return x.Model
 	}
 	return ""
 }
 
-func (x *HelperSummary) GetSeconds() float64 {
+func (x *CrewAgentSummary) GetSeconds() float64 {
 	if x != nil {
 		return x.Seconds
 	}
 	return 0
 }
 
-func (x *HelperSummary) GetUsage() *Usage {
+func (x *CrewAgentSummary) GetUsage() *Usage {
 	if x != nil {
 		return x.Usage
 	}
 	return nil
 }
 
-func (x *HelperSummary) GetCostUsd() float64 {
+func (x *CrewAgentSummary) GetCostUsd() float64 {
 	if x != nil {
 		return x.CostUsd
 	}
 	return 0
 }
 
-func (x *HelperSummary) GetCostKnown() bool {
+func (x *CrewAgentSummary) GetCostKnown() bool {
 	if x != nil {
 		return x.CostKnown
 	}
@@ -5138,8 +5138,8 @@ func (x *HelperSummary) GetCostKnown() bool {
 //
 //	text: The final answer; it stands on its own.
 //	updates: What the agent told the user along the way.
-//	steps: Model calls made by the agent, helpers excluded.
-//	usage, cost_usd: The whole run, helpers included.
+//	steps: Model calls made by the agent, crew agents excluded.
+//	usage, cost_usd: The whole run, crew agents included.
 //	incomplete: Time or budget ran short; text says which parts are missing.
 type RunCompleted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -5151,7 +5151,7 @@ type RunCompleted struct {
 	Usage         *Usage                 `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
 	CostUsd       float64                `protobuf:"fixed64,7,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	CostKnown     bool                   `protobuf:"varint,8,opt,name=cost_known,json=costKnown,proto3" json:"cost_known,omitempty"`
-	Helpers       []*HelperSummary       `protobuf:"bytes,9,rep,name=helpers,proto3" json:"helpers,omitempty"`
+	CrewAgents    []*CrewAgentSummary    `protobuf:"bytes,9,rep,name=crew_agents,json=crewAgents,proto3" json:"crew_agents,omitempty"`
 	Incomplete    bool                   `protobuf:"varint,10,opt,name=incomplete,proto3" json:"incomplete,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5243,9 +5243,9 @@ func (x *RunCompleted) GetCostKnown() bool {
 	return false
 }
 
-func (x *RunCompleted) GetHelpers() []*HelperSummary {
+func (x *RunCompleted) GetCrewAgents() []*CrewAgentSummary {
 	if x != nil {
-		return x.Helpers
+		return x.CrewAgents
 	}
 	return nil
 }
@@ -6551,17 +6551,17 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\fuser_secrets\x18\x05 \x03(\v2/.nexalware.agentos.v1.StartRun.UserSecretsEntryR\vuserSecrets\x1a>\n" +
 	"\x10UserSecretsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8d\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x98\x02\n" +
 	"\tAgentSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\"\n" +
 	"\finstructions\x18\x03 \x01(\tR\finstructions\x12\x16\n" +
 	"\x06memory\x18\x04 \x01(\bR\x06memory\x129\n" +
 	"\x06limits\x18\x05 \x01(\v2!.nexalware.agentos.v1.AgentLimitsR\x06limits\x124\n" +
-	"\x05tools\x18\x06 \x03(\v2\x1e.nexalware.agentos.v1.ToolSpecR\x05tools\x12\x1d\n" +
-	"\ahelpers\x18\a \x01(\x05H\x00R\ahelpers\x88\x01\x01B\n" +
-	"\n" +
-	"\b_helpers\"\x93\x02\n" +
+	"\x05tools\x18\x06 \x03(\v2\x1e.nexalware.agentos.v1.ToolSpecR\x05tools\x12$\n" +
+	"\vcrew_agents\x18\a \x01(\x05H\x00R\n" +
+	"crewAgents\x88\x01\x01B\x0e\n" +
+	"\f_crew_agents\"\x93\x02\n" +
 	"\vAgentLimits\x12 \n" +
 	"\tmax_steps\x18\x01 \x01(\x05H\x00R\bmaxSteps\x88\x01\x01\x12,\n" +
 	"\x0ftimeout_seconds\x18\x02 \x01(\x01H\x01R\x0etimeoutSeconds\x88\x01\x01\x12%\n" +
@@ -6656,12 +6656,13 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x12\n" +
 	"\x04link\x18\x02 \x01(\tR\x04link\x12\x12\n" +
 	"\x04site\x18\x03 \x01(\tR\x04site\x12\x12\n" +
-	"\x04user\x18\x04 \x01(\tR\x04user\"k\n" +
+	"\x04user\x18\x04 \x01(\tR\x04user\"r\n" +
 	"\n" +
 	"RunStarted\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n" +
-	"\x05model\x18\x02 \x01(\tR\x05model\x12\x18\n" +
-	"\ahelpers\x18\x03 \x01(\x05R\ahelpers\x12\x16\n" +
+	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1f\n" +
+	"\vcrew_agents\x18\x03 \x01(\x05R\n" +
+	"crewAgents\x12\x16\n" +
 	"\x06advice\x18\x04 \x01(\tR\x06advice\"\x97\x02\n" +
 	"\bProgress\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".nexalware.agentos.v1.ProgressKindR\x04kind\x12\x15\n" +
@@ -6700,17 +6701,17 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\x05agent\x18\v \x01(\tR\x05agent\x12\x12\n" +
 	"\x04asks\x18\f \x01(\tR\x04asks\x12,\n" +
 	"\x12can_approve_always\x18\r \x01(\bR\x10canApproveAlwaysB\t\n" +
-	"\a_amount\"\x96\x02\n" +
-	"\rHelperSummary\x12\x15\n" +
+	"\a_amount\"\x9c\x02\n" +
+	"\x10CrewAgentSummary\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x12\n" +
-	"\x04task\x18\x02 \x01(\tR\x04task\x12=\n" +
-	"\aoutcome\x18\x03 \x01(\x0e2#.nexalware.agentos.v1.HelperOutcomeR\aoutcome\x12\x14\n" +
+	"\x04task\x18\x02 \x01(\tR\x04task\x12@\n" +
+	"\aoutcome\x18\x03 \x01(\x0e2&.nexalware.agentos.v1.CrewAgentOutcomeR\aoutcome\x12\x14\n" +
 	"\x05model\x18\x04 \x01(\tR\x05model\x12\x18\n" +
 	"\aseconds\x18\x05 \x01(\x01R\aseconds\x121\n" +
 	"\x05usage\x18\x06 \x01(\v2\x1b.nexalware.agentos.v1.UsageR\x05usage\x12\x19\n" +
 	"\bcost_usd\x18\a \x01(\x01R\acostUsd\x12\x1d\n" +
 	"\n" +
-	"cost_known\x18\b \x01(\bR\tcostKnown\"\xd4\x02\n" +
+	"cost_known\x18\b \x01(\bR\tcostKnown\"\xde\x02\n" +
 	"\fRunCompleted\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x18\n" +
@@ -6721,8 +6722,9 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\x05usage\x18\x06 \x01(\v2\x1b.nexalware.agentos.v1.UsageR\x05usage\x12\x19\n" +
 	"\bcost_usd\x18\a \x01(\x01R\acostUsd\x12\x1d\n" +
 	"\n" +
-	"cost_known\x18\b \x01(\bR\tcostKnown\x12=\n" +
-	"\ahelpers\x18\t \x03(\v2#.nexalware.agentos.v1.HelperSummaryR\ahelpers\x12\x1e\n" +
+	"cost_known\x18\b \x01(\bR\tcostKnown\x12G\n" +
+	"\vcrew_agents\x18\t \x03(\v2&.nexalware.agentos.v1.CrewAgentSummaryR\n" +
+	"crewAgents\x12\x1e\n" +
 	"\n" +
 	"incomplete\x18\n" +
 	" \x01(\bR\n" +
@@ -6830,13 +6832,13 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\fEFFECT_MONEY\x10\x05\x12\x13\n" +
 	"\x0fEFFECT_MESSAGES\x10\x06\x12\x0e\n" +
 	"\n" +
-	"EFFECT_MCP\x10\a*\x9f\x03\n" +
+	"EFFECT_MCP\x10\a*\xaf\x03\n" +
 	"\fProgressKind\x12\x1d\n" +
-	"\x19PROGRESS_KIND_UNSPECIFIED\x10\x00\x12 \n" +
-	"\x1cPROGRESS_KIND_HELPER_STARTED\x10\x01\x12!\n" +
-	"\x1dPROGRESS_KIND_HELPER_FINISHED\x10\x02\x12\x1f\n" +
-	"\x1bPROGRESS_KIND_HELPER_FAILED\x10\x03\x12\"\n" +
-	"\x1ePROGRESS_KIND_HELPER_CANCELLED\x10\x04\x12\x1e\n" +
+	"\x19PROGRESS_KIND_UNSPECIFIED\x10\x00\x12$\n" +
+	" PROGRESS_KIND_CREW_AGENT_STARTED\x10\x01\x12%\n" +
+	"!PROGRESS_KIND_CREW_AGENT_FINISHED\x10\x02\x12#\n" +
+	"\x1fPROGRESS_KIND_CREW_AGENT_FAILED\x10\x03\x12&\n" +
+	"\"PROGRESS_KIND_CREW_AGENT_CANCELLED\x10\x04\x12\x1e\n" +
 	"\x1aPROGRESS_KIND_TOOL_STARTED\x10\x05\x12\x1f\n" +
 	"\x1bPROGRESS_KIND_TOOL_FINISHED\x10\x06\x12\"\n" +
 	"\x1ePROGRESS_KIND_MESSAGE_RECEIVED\x10\a\x12!\n" +
@@ -6844,12 +6846,12 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\x1bPROGRESS_KIND_SYSTEM_ASKING\x10\t\x12\x1e\n" +
 	"\x1aPROGRESS_KIND_FILE_CHANGED\x10\n" +
 	"\x12\x1d\n" +
-	"\x19PROGRESS_KIND_COMMAND_RAN\x10\v*\x86\x01\n" +
-	"\rHelperOutcome\x12\x1e\n" +
-	"\x1aHELPER_OUTCOME_UNSPECIFIED\x10\x00\x12\x1c\n" +
-	"\x18HELPER_OUTCOME_COMPLETED\x10\x01\x12\x19\n" +
-	"\x15HELPER_OUTCOME_FAILED\x10\x02\x12\x1c\n" +
-	"\x18HELPER_OUTCOME_CANCELLED\x10\x032\x92\r\n" +
+	"\x19PROGRESS_KIND_COMMAND_RAN\x10\v*\x99\x01\n" +
+	"\x10CrewAgentOutcome\x12\"\n" +
+	"\x1eCREW_AGENT_OUTCOME_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cCREW_AGENT_OUTCOME_COMPLETED\x10\x01\x12\x1d\n" +
+	"\x19CREW_AGENT_OUTCOME_FAILED\x10\x02\x12 \n" +
+	"\x1cCREW_AGENT_OUTCOME_CANCELLED\x10\x032\x92\r\n" +
 	"\x06Engine\x12P\n" +
 	"\x05Hello\x12\".nexalware.agentos.v1.HelloRequest\x1a#.nexalware.agentos.v1.HelloResponse\x12_\n" +
 	"\n" +
@@ -6893,7 +6895,7 @@ var file_nexalware_agentos_v1_engine_proto_goTypes = []any{
 	(ActionStatus)(0),                // 2: nexalware.agentos.v1.ActionStatus
 	(Effect)(0),                      // 3: nexalware.agentos.v1.Effect
 	(ProgressKind)(0),                // 4: nexalware.agentos.v1.ProgressKind
-	(HelperOutcome)(0),               // 5: nexalware.agentos.v1.HelperOutcome
+	(CrewAgentOutcome)(0),            // 5: nexalware.agentos.v1.CrewAgentOutcome
 	(*HelloRequest)(nil),             // 6: nexalware.agentos.v1.HelloRequest
 	(*HelloResponse)(nil),            // 7: nexalware.agentos.v1.HelloResponse
 	(*Image)(nil),                    // 8: nexalware.agentos.v1.Image
@@ -6948,7 +6950,7 @@ var file_nexalware_agentos_v1_engine_proto_goTypes = []any{
 	(*Progress)(nil),                 // 57: nexalware.agentos.v1.Progress
 	(*ToolCallRequested)(nil),        // 58: nexalware.agentos.v1.ToolCallRequested
 	(*ApprovalRequired)(nil),         // 59: nexalware.agentos.v1.ApprovalRequired
-	(*HelperSummary)(nil),            // 60: nexalware.agentos.v1.HelperSummary
+	(*CrewAgentSummary)(nil),         // 60: nexalware.agentos.v1.CrewAgentSummary
 	(*RunCompleted)(nil),             // 61: nexalware.agentos.v1.RunCompleted
 	(*McpTarget)(nil),                // 62: nexalware.agentos.v1.McpTarget
 	(*InspectMcpServerRequest)(nil),  // 63: nexalware.agentos.v1.InspectMcpServerRequest
@@ -7028,10 +7030,10 @@ var file_nexalware_agentos_v1_engine_proto_depIdxs = []int32{
 	55, // 53: nexalware.agentos.v1.AgentEvent.sign_in_required:type_name -> nexalware.agentos.v1.SignInRequired
 	4,  // 54: nexalware.agentos.v1.Progress.kind:type_name -> nexalware.agentos.v1.ProgressKind
 	3,  // 55: nexalware.agentos.v1.ApprovalRequired.effects:type_name -> nexalware.agentos.v1.Effect
-	5,  // 56: nexalware.agentos.v1.HelperSummary.outcome:type_name -> nexalware.agentos.v1.HelperOutcome
-	14, // 57: nexalware.agentos.v1.HelperSummary.usage:type_name -> nexalware.agentos.v1.Usage
+	5,  // 56: nexalware.agentos.v1.CrewAgentSummary.outcome:type_name -> nexalware.agentos.v1.CrewAgentOutcome
+	14, // 57: nexalware.agentos.v1.CrewAgentSummary.usage:type_name -> nexalware.agentos.v1.Usage
 	14, // 58: nexalware.agentos.v1.RunCompleted.usage:type_name -> nexalware.agentos.v1.Usage
-	60, // 59: nexalware.agentos.v1.RunCompleted.helpers:type_name -> nexalware.agentos.v1.HelperSummary
+	60, // 59: nexalware.agentos.v1.RunCompleted.crew_agents:type_name -> nexalware.agentos.v1.CrewAgentSummary
 	50, // 60: nexalware.agentos.v1.McpTarget.server:type_name -> nexalware.agentos.v1.McpServer
 	81, // 61: nexalware.agentos.v1.McpTarget.user_secrets:type_name -> nexalware.agentos.v1.McpTarget.UserSecretsEntry
 	62, // 62: nexalware.agentos.v1.InspectMcpServerRequest.target:type_name -> nexalware.agentos.v1.McpTarget

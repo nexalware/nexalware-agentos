@@ -23,10 +23,10 @@ import (
 // Defaults and bounds of a run, from ADR 0004.
 const (
 	defaultModel           = models.AgentAlias
-	defaultHelpers         = 4
+	defaultCrewAgents      = 4
 	defaultApprovalTimeout = 300 * time.Second
 	maxApprovalTimeout     = time.Hour
-	maxHelpers             = 16
+	maxCrewAgents          = 16
 	defaultMaxSteps        = 8
 	maxMaxSteps            = 100
 	defaultTimeout         = 120 * time.Second
@@ -67,7 +67,7 @@ type spec struct {
 	maxCost         float64
 	memory          bool
 	approvalTimeout time.Duration
-	helpers         int
+	crewAgents      int
 	tools           map[string]tool
 	defs            []models.ToolDef
 }
@@ -153,7 +153,7 @@ func parseSpecAt(ctx context.Context, a *agentosv1.AgentSpec, depth int, box *to
 		memory:          a.GetMemory(),
 		maxSteps:        defaultMaxSteps,
 		timeout:         defaultTimeout,
-		helpers:         defaultHelpers,
+		crewAgents:      defaultCrewAgents,
 		approvalTimeout: defaultApprovalTimeout,
 		tools:           map[string]tool{},
 	}
@@ -166,11 +166,11 @@ func parseSpecAt(ctx context.Context, a *agentosv1.AgentSpec, depth int, box *to
 	if len(s.instructions) > maxInstructions {
 		return spec{}, bad("instructions must be at most %d bytes", maxInstructions)
 	}
-	if a.Helpers != nil {
-		if a.GetHelpers() < 0 || a.GetHelpers() > maxHelpers {
-			return spec{}, bad("helpers must be between 0 and %d", maxHelpers)
+	if a.CrewAgents != nil {
+		if a.GetCrewAgents() < 0 || a.GetCrewAgents() > maxCrewAgents {
+			return spec{}, bad("crew_agents must be between 0 and %d", maxCrewAgents)
 		}
-		s.helpers = int(a.GetHelpers())
+		s.crewAgents = int(a.GetCrewAgents())
 	}
 	if err := s.applyLimits(a.GetLimits()); err != nil {
 		return spec{}, err
@@ -373,7 +373,7 @@ func parseTool(ctx context.Context, t *agentosv1.ToolSpec, depth int, box *tools
 	case !namePattern.MatchString(t.GetName()):
 		return tool{}, errors.New("name must be 1-64 letters, digits, - or _")
 	case reserved(t.GetName()):
-		return tool{}, fmt.Errorf("%q is the name of a built-in tool for helpers; choose another name", t.GetName())
+		return tool{}, fmt.Errorf("%q is the name of a built-in tool for crew agents; choose another name", t.GetName())
 	case t.GetDescription() == "" || len(t.GetDescription()) > maxDescription:
 		return tool{}, fmt.Errorf("description is required and must be at most %d bytes", maxDescription)
 	case t.GetAgent() != nil:

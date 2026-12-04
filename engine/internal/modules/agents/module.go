@@ -24,23 +24,23 @@ const (
 // Fields:
 //
 //	MaxRuns: How many agents may be open at once; more are refused as busy, never slowed down.
-//	Helpers: The most helpers any agent may run at once; 0 turns helpers off; unset leaves it to each agent.
+//	CrewAgents: The most crew agents any agent may run at once; 0 turns crew agents off; unset leaves it to each agent.
 type Settings struct {
-	MaxRuns int  `toml:"most_agents_at_once"`
-	Helpers *int `toml:"helpers"`
+	MaxRuns    int  `toml:"most_agents_at_once"`
+	CrewAgents *int `toml:"crew_agents"`
 }
 
 // Module is the agents feature of the engine; it uses the models module for every model call and the
 // memory module, when given, for thread histories.
 type Module struct {
-	service func() *models.Service
-	memory  *memory.Module
-	actions *actions.Module
-	toolbox *tools.Module
-	limit   atomic.Int64
-	helpers atomic.Int64
-	running atomic.Int64
-	log     atomic.Pointer[slog.Logger]
+	service    func() *models.Service
+	memory     *memory.Module
+	actions    *actions.Module
+	toolbox    *tools.Module
+	limit      atomic.Int64
+	crewAgents atomic.Int64
+	running    atomic.Int64
+	log        atomic.Pointer[slog.Logger]
 }
 
 // NewModule creates the agents module on top of a models module, with optional memory, action log and
@@ -49,7 +49,7 @@ type Module struct {
 func NewModule(m *models.Module, mem *memory.Module, log *actions.Module, box *tools.Module) *Module {
 	a := &Module{service: m.Service, memory: mem, actions: log, toolbox: box}
 	a.limit.Store(defaultMaxRuns)
-	a.helpers.Store(-1)
+	a.crewAgents.Store(-1)
 	a.log.Store(slog.New(slog.DiscardHandler))
 	return a
 }
@@ -61,7 +61,7 @@ func (m *Module) Name() string {
 
 // Renamed lists the [agents] settings that got plainer names.
 func (m *Module) Renamed() map[string]string {
-	return map[string]string{"max_runs": "most_agents_at_once"}
+	return map[string]string{"max_runs": "most_agents_at_once", "helpers": "crew_agents"}
 }
 
 // Settings returns an empty [agents] section to decode into.
@@ -84,15 +84,15 @@ func (m *Module) Reload(env kernel.Env) error {
 	if limit < 1 || limit > maxMaxRuns {
 		return fmt.Errorf("agents.most_agents_at_once must be between 1 and %d", maxMaxRuns)
 	}
-	helpers := -1
-	if s != nil && s.Helpers != nil {
-		helpers = *s.Helpers
-		if helpers < 0 || helpers > maxHelpers {
-			return fmt.Errorf("agents.helpers must be between 0 and %d", maxHelpers)
+	crewAgents := -1
+	if s != nil && s.CrewAgents != nil {
+		crewAgents = *s.CrewAgents
+		if crewAgents < 0 || crewAgents > maxCrewAgents {
+			return fmt.Errorf("agents.crew_agents must be between 0 and %d", maxCrewAgents)
 		}
 	}
 	m.limit.Store(int64(limit))
-	m.helpers.Store(int64(helpers))
+	m.crewAgents.Store(int64(crewAgents))
 	if env.Log != nil {
 		m.log.Store(env.Log)
 	}

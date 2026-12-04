@@ -102,7 +102,7 @@ func systemFolders() []string {
 }
 
 // Session is what one run may touch on this computer: its starting folder, what the person allowed for
-// the rest of the run, and its background commands. Every agent and helper of the run shares it.
+// the rest of the run, and its background commands. Every agent and crew agent of the run shares it.
 //
 // Fields:
 //

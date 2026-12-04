@@ -66,6 +66,10 @@ func run[T any](ctx context.Context, r *Runner, routes []Route, call attempt[T])
 			return i, zero, err
 		}
 		r.health.RecordFailure(name, route.Model, providerErr)
+		if providerErr.Detail != "" {
+			r.log.Warn("provider refused the call", "provider", name, "model", route.Model,
+				"code", string(providerErr.Code), "provider_reason", providerErr.Detail)
+		}
 		if !providerErr.Retryable || !time.Now().Before(deadline) || i == len(routes)-1 {
 			return i, zero, providerErr
 		}

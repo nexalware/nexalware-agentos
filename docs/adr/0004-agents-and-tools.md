@@ -212,6 +212,8 @@ writer.run("Write a short brief on soil sensors.")
 
 ### 9. Agents that bring in helpers by themselves
 
+> **Renamed.** Helpers are called **crew agents** since 0.2.0a3: `crew_agents=4`, `start_crew_agent`, `list_crew_agents`, `cancel_crew_agent`, `CrewAgentSummary`. This section keeps the words used when it was decided.
+
 The developer creates one agent, as usual. **The agent decides** whether a request needs helpers:
 - a simple request: it does the work itself
 - a request with one separate part: it starts one helper

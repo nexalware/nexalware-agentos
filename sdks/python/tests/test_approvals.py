@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import json
 import queue
+import re
 import threading
 import time
 import warnings
@@ -98,7 +99,7 @@ def test_sensitive_tools_say_what_to_change() -> None:
 
 @pytest.mark.filterwarnings("default::nexalware_agentos.AgentAdvice")
 def test_approval_tools_without_an_approver_are_flagged_once(engine: Engine) -> None:
-    agent = Agent(MODEL, tools=[money(Bank())], helpers=0, engine=engine)
+    agent = Agent(MODEL, tools=[money(Bank())], crew_agents=0, engine=engine)
     with pytest.warns(AgentAdvice, match="send_money need approval but this agent has no approver"):
         agent.run("hi")
     with warnings.catch_warnings():
@@ -395,3 +396,138 @@ def test_the_terminal_notifier_prints_for_the_person(capsys: pytest.CaptureFixtu
     assert "Please answer the macOS window." in capsys.readouterr().err
     assert Agent(MODEL).notifier is tell_in_terminal
     assert Agent(MODEL, notifier=None).notifier is None
+
+
+def _write_request(content: str) -> ApprovalRequest:
+    return ApprovalRequest(
+        id="act_1",
+        run_id="run_1",
+        tool="write_file",
+        arguments={"path": "rates.py", "content": content},
+        summary="write_file(...)",
+        effects=("files",),
+        amount=None,
+        repeat=False,
+        can_approve_for_run=True,
+        timeout_seconds=300,
+        asks="change files in ~/projects",
+    )
+
+
+def test_the_terminal_approver_shows_each_argument_and_real_lines(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    ask_in_terminal(_write_request("import json\nprint('hi')\n"))
+    shown = capsys.readouterr().out
+    assert "path     rates.py" in shown
+    assert "+ import json" in shown and "+ print('hi')" in shown and "Changes files" in shown
+    assert "\\n" not in shown and "\033[" not in shown
+
+
+def test_the_terminal_approver_shows_long_values_in_full_on_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answers = iter(["v", "y"])
+    prompts: list[str] = []
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    decision = ask_in_terminal(_write_request("\n".join(f"line {i}" for i in range(50))))
+    shown = capsys.readouterr().out
+    assert decision.approved and len(prompts) == 2 and "/v," in prompts[0]
+    assert "38 more lines" in shown and "+ line 49" in shown
+
+
+def test_the_terminal_approver_cannot_be_rewritten_by_the_arguments(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    ask_in_terminal(_write_request("rm -rf ~\033[2K\033[1A\rsafe‮cod.exe​"))
+    shown = capsys.readouterr().out
+    assert "\033" not in shown and "\r" not in shown and "‮" not in shown and "​" not in shown
+    assert "\\x1b[2K" in shown and "\\x0d" in shown and "\\u202e" in shown
+
+
+def test_the_terminal_approver_shows_edits_commands_and_risk_plainly() -> None:
+    from nexalware_agentos import _ask
+
+    plain = _ask.Style()
+    choices = [("y", "yes"), ("n", "no")]
+
+    def text(tool: str, arguments: dict[str, object], effects: tuple[str, ...] = ()) -> str:
+        return _ask.question(
+            tool=tool,
+            wants="do it",
+            arguments=arguments,
+            effects=effects,
+            repeat=False,
+            amount=None,
+            choices=choices,
+            style=plain,
+        )[0]
+
+    edit = text("edit_file", {"path": "a.py", "old_text": "x = 1", "new_text": "x = 2\ny = 3"})
+    assert "- x = 1" in edit and "+ x = 2" in edit and "+ y = 3" in edit
+    many = text(
+        "edit_files",
+        {
+            "changes": [
+                {"path": "a.py", "content": "new"},
+                {"path": "b.py", "old_text": "o", "new_text": "n"},
+            ]
+        },
+    )
+    assert re.search(r"file 1 +a\.py", many) and re.search(r"file 2 +b\.py", many)
+    assert "+ new" in many and "- o" in many
+    command = text("run_command", {"command": "python3 rates.py", "folder": "~/work"})
+    assert (
+        "$ python3 rates.py" in command and "Runs a command" in command and "CAREFUL" not in command
+    )
+    assert "CAREFUL: Deletes files" in text("delete", {"path": "a.py"})
+    assert "CAREFUL: Spends money" in text("pay", {"to": "Ada"}, ("money",))
+
+
+def test_a_huge_file_is_cut_short_and_opens_in_a_viewer() -> None:
+    from nexalware_agentos import _ask
+
+    huge = "\n".join(f"line {i}" for i in range(5000))
+    files = {"changes": [{"path": f"f{i}.py", "content": huge} for i in range(3)]}
+    short, cut = _ask.question(
+        tool="edit_files",
+        wants="change files",
+        arguments=files,
+        effects=(),
+        repeat=False,
+        amount=None,
+        choices=[("y", "yes")],
+        style=_ask.Style(),
+    )
+    assert cut and len(short.splitlines()) < 80 and "(5,000 lines)" in short
+    paged: list[str] = []
+    _ask.show_in_full("every line", True, paged.append)
+    assert paged == ["every line"]
+
+
+def test_a_long_command_is_shown_one_step_per_line_without_losing_anything() -> None:
+    from nexalware_agentos import _ask
+
+    command = 'cd ~/Documents && ffmpeg -i "a && b.mov" -t 30 out.mp4 | tee log; '
+    command += "echo $(ls | wc -l) || true"
+    pieces = _ask._pieces(command)
+    assert [how for how, _ in pieces] == ["start", "step", "step", "step", "step"]
+    assert [p for _, p in pieces][1:] == [
+        '&& ffmpeg -i "a && b.mov" -t 30 out.mp4',
+        "| tee log",
+        "; echo $(ls | wc -l)",
+        "|| true",
+    ]
+    assert [how for how, _ in _ask._pieces("cat <<EOF\na && b\nEOF")] == ["start", "line", "line"]
+    long = "ffmpeg " + " ".join(f"-x{i} value{i}" for i in range(60)) + " " + "y" * 150
+    rows = _ask._wrap(long, 70)
+    assert "".join(rows) == long and all(len(r) <= 70 for r in rows)
+    part = _ask._command_part("for f in *.mov; do ffmpeg -i $f out.mp4; done && ls")
+    assert part.note == "runs ffmpeg, ls" and part.marks is not None and part.marks[0] == "$ "

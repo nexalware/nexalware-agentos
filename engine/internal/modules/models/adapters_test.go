@@ -238,7 +238,7 @@ func TestAnthropicStreamSkipsThinkingAndMapsErrors(t *testing.T) {
 func TestStatusMapping(t *testing.T) {
 	cases := map[int]Code{
 		429: CodeRateLimited, 401: CodeAuthFailed, 402: CodeAuthFailed, 403: CodeAuthFailed,
-		404: CodeUpstreamNotFound, 408: CodeTimeout, 500: CodeUnavailable, 529: CodeUnavailable, 400: CodeRejected,
+		404: CodeUpstreamNotFound, 408: CodeTimeout, 413: CodeRejected, 500: CodeUnavailable, 529: CodeUnavailable, 400: CodeRejected,
 	}
 	for status, code := range cases {
 		err := statusError("p", status, 0)
@@ -248,6 +248,46 @@ func TestStatusMapping(t *testing.T) {
 	}
 	if statusError("p", 400, 0).Retryable || !statusError("p", 404, 0).Retryable || statusError("p", 404, 0).TripsCircuit {
 		t.Error("retry rules are wrong")
+	}
+	if tooLarge := statusError("p", 413, 0); !tooLarge.Retryable || tooLarge.TripsCircuit {
+		t.Error("a request too large for one provider must move on to the next without pausing it")
+	}
+}
+
+func TestProviderReasonIsShortAndReadable(t *testing.T) {
+	long := strings.Repeat("x", 1000)
+	cases := map[string]string{
+		`{"error":{"message":"Request too large","type":"tokens"}}`: "Request too large",
+		`{"error":"model is loading"}`:                              "model is loading",
+		`{"message":"bad input"}`:                                   "bad input",
+		"Service\n  overloaded\n":                                   "Service overloaded",
+		"":                                                          "",
+	}
+	for body, want := range cases {
+		if got := providerReason([]byte(body)); got != want {
+			t.Errorf("providerReason(%q) = %q, want %q", body, got, want)
+		}
+	}
+	if got := providerReason([]byte(long)); len([]rune(got)) != maxReasonRunes+1 {
+		t.Errorf("long reason was not cut: %d runes", len([]rune(got)))
+	}
+}
+
+func TestRefusedRequestKeepsTheProviderReason(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = w.Write([]byte(`{"error":{"message":"Request too large for model on tokens per minute"}}`))
+	}))
+	defer server.Close()
+
+	_, err := sendRaw(t.Context(), server.Client(), "groq", http.MethodPost, server.URL, http.Header{}, "application/json", []byte("{}"))
+
+	e, ok := AsError(err)
+	if !ok || !e.Retryable || e.Detail != "Request too large for model on tokens per minute" {
+		t.Fatalf("err = %+v", err)
+	}
+	if strings.Contains(e.Error(), "tokens per minute") {
+		t.Error("the provider's own words leaked into the caller-facing message")
 	}
 }
 

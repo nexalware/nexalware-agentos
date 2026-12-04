@@ -243,14 +243,14 @@ func (r *Router) fromCatalog(rank int, needs Needs, allowDowngrade bool) []candi
 	return r.commandsFirst(chosen, needs)
 }
 
-// forAgents lists the models behind nexalware/agent: those that lead helpers well, then any that call
+// forAgents lists the models behind nexalware/agent: those that lead crew agents well, then any that call
 // tools, each group by tier from standard up to frontier and then small.
 func (r *Router) forAgents(needs Needs) []candidate {
 	var chosen []candidate
-	for _, helpers := range []bool{true, false} {
+	for _, crewAgents := range []bool{true, false} {
 		for _, tier := range []Tier{TierStandard, TierFrontier, TierSmall} {
 			for _, m := range r.catalog.Chat {
-				if m.Tier == tier && m.Has(FeatureTools) && m.Has(FeatureHelpers) == helpers &&
+				if m.Tier == tier && m.Has(FeatureTools) && m.Has(FeatureCrewAgents) == crewAgents &&
 					r.Usable(m) && needs.unmetBy(m) == "" {
 					chosen = append(chosen, candidate{model: m.Model, tier: m.Tier})
 				}

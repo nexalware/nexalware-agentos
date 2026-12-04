@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-func TestAgentAliasPrefersHelperLeadersThenToolModels(t *testing.T) {
-	tools, both := []string{FeatureTools}, []string{FeatureTools, FeatureHelpers}
+func TestAgentAliasPrefersCrewAgentLeadersThenToolModels(t *testing.T) {
+	tools, both := []string{FeatureTools}, []string{FeatureTools, FeatureCrewAgents}
 	catalog := &Catalog{Chat: []ChatModel{
 		{Model: "alpha/top", Tier: TierFrontier, ContextWindow: 100_000, Features: tools},
 		{Model: "beta/top", Tier: TierFrontier, ContextWindow: 100_000, Features: both},
@@ -34,7 +34,7 @@ func TestAgentAliasPrefersHelperLeadersThenToolModels(t *testing.T) {
 	}
 }
 
-func TestAgentAliasWorksWithoutHelperLeadersAndForChat(t *testing.T) {
+func TestAgentAliasWorksWithoutCrewAgentLeadersAndForChat(t *testing.T) {
 	catalog := &Catalog{Chat: []ChatModel{
 		{Model: "alpha/plain", Tier: TierStandard, ContextWindow: 100_000},
 		{Model: "alpha/tools", Tier: TierSmall, ContextWindow: 100_000, Features: []string{FeatureTools}},

@@ -32,7 +32,7 @@ const usageText = `usage: nexalware agentos <command>
   engine start|stop|restart|status|logs
   chat [-model m] [-stream] [-system text] "prompt"
   run [-model m] [-instructions text] [-thread id] [-max-cost usd] [-timeout 2m] "task"
-                           try an agent: it can lead helpers, and shows its answer, steps and cost
+                           try an agent: it can lead crew agents, and shows its answer, steps and cost
   transcribe [-model m] [-language en] <audio file>
   speak [-model m] [-voice v[,v2...]] [-format wav] [-o file] "text"
   voices                   list every voice and whether it can be used now

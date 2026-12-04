@@ -88,7 +88,7 @@ def test_the_approver_warning_covers_the_team(engine: Engine) -> None:
         warnings.simplefilter("error")
         cleaner = Agent(MODEL, name="cleaner", tools=[wipe], engine=engine)
     boss = Agent(
-        MODEL, name="boss", tools=[cleaner.as_tool("Cleans up.")], helpers=0, engine=engine
+        MODEL, name="boss", tools=[cleaner.as_tool("Cleans up.")], crew_agents=0, engine=engine
     )
     with pytest.warns(AgentAdvice, match="cleaner.wipe need approval"):
         boss.run("hi")
@@ -104,7 +104,7 @@ def test_teams_say_what_to_change() -> None:
         Agent(MODEL, name="quiet").as_tool(" ")
     a = Agent(MODEL, name="a")
     with pytest.raises(ToolDefinitionError, match="two agents are named 'a'"):
-        Agent(MODEL, name="a", tools=[a.as_tool("Helps.", name="helper")])
+        Agent(MODEL, name="a", tools=[a.as_tool("Helps.", name="crew_agent")])
     b = Agent(MODEL, name="b", tools=[a.as_tool("Helps.")])
     c = Agent(MODEL, name="c", tools=[b.as_tool("Helps.")])
     with pytest.raises(ToolDefinitionError, match="at most 3 levels"):

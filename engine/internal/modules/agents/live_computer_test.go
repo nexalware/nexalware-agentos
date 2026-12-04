@@ -30,9 +30,9 @@ var liveComputerBugs = map[string][2]string{
 	"dates":  {"def is_leap(year):\n    return year % 4 == 0\n", "from src.dates import is_leap\nassert is_leap(2024) and not is_leap(1900) and is_leap(2000)\nprint('dates ok')\n"},
 }
 
-// TestLiveComputerHelpers checks that an agent with the computer splits a job among helpers that
+// TestLiveComputerCrewAgents checks that an agent with the computer splits a job among crew agents that
 // share its folder and permissions, and that every part gets done.
-func TestLiveComputerHelpers(t *testing.T) {
+func TestLiveComputerCrewAgents(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is needed for the checks")
 	}
@@ -64,7 +64,7 @@ func TestLiveComputerHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	question := "There are three checks: check_prices.py, check_names.py and check_dates.py. Each fails because of one bug " +
-		"in the matching file in src/. Use a separate helper for each check: each helper runs its check with python3, " +
+		"in the matching file in src/. Use a separate crew agent for each check: each crew agent runs its check with python3, " +
 		"fixes the bug in its own file in src/ and runs the check again. Then run all three checks yourself and tell me the result."
 	if err := stream.Send(&agentosv1.AgentClientMessage{Message: &agentosv1.AgentClientMessage_Start{Start: &agentosv1.StartRun{
 		Agent: spec, Folder: folder,
@@ -79,15 +79,15 @@ func TestLiveComputerHelpers(t *testing.T) {
 	}
 	c := out.completed
 	completed := 0
-	for _, h := range c.GetHelpers() {
-		if h.GetOutcome() == agentosv1.HelperOutcome_HELPER_OUTCOME_COMPLETED {
+	for _, h := range c.GetCrewAgents() {
+		if h.GetOutcome() == agentosv1.CrewAgentOutcome_CREW_AGENT_OUTCOME_COMPLETED {
 			completed++
 		}
 	}
-	t.Logf("helpers=%d completed=%d asked=%d steps=%d cost=$%.4f took=%s answer=%q", len(c.GetHelpers()), completed,
+	t.Logf("crew agents=%d completed=%d asked=%d steps=%d cost=$%.4f took=%s answer=%q", len(c.GetCrewAgents()), completed,
 		len(asked), c.GetSteps(), c.GetCostUsd(), time.Since(began).Round(time.Second), c.GetText())
 	if completed < 2 {
-		t.Errorf("%d helpers finished; the job was not shared out", completed)
+		t.Errorf("%d crew agents finished; the job was not shared out", completed)
 	}
 	for name := range liveComputerBugs {
 		check := exec.Command("python3", "check_"+name+".py")

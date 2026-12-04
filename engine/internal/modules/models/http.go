@@ -12,11 +12,14 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const (
 	maxResponseBytes = 8 << 20
+	maxReasonBytes   = 4 << 10
+	maxReasonRunes   = 300
 	maxStreamLine    = 1 << 20
 	maxRetryAfter    = 300 * time.Second
 )
@@ -106,8 +109,11 @@ func sendRaw(ctx context.Context, client *http.Client, provider, method, endpoin
 		return nil, transportError(ctx, provider, err)
 	}
 	if resp.StatusCode != http.StatusOK {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, maxReasonBytes))
 		resp.Body.Close()
-		return nil, statusError(provider, resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()))
+		e := statusError(provider, resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()))
+		e.Detail = providerReason(snippet)
+		return nil, e
 	}
 	return resp, nil
 }
@@ -135,6 +141,10 @@ func statusError(provider string, status int, retryAfter time.Duration) *Error {
 		e := providerError(CodeUpstreamNotFound, provider, notOfferedMessage, 0, nil)
 		e.NotOffered = true
 		return e
+	case status == http.StatusRequestEntityTooLarge:
+		e := providerError(CodeRejected, provider, "the request is too large for this provider", 0, nil)
+		e.Retryable = true
+		return e
 	case status == http.StatusRequestTimeout:
 		return providerError(CodeTimeout, provider, "provider timed out", 0, nil)
 	case status >= http.StatusInternalServerError:
@@ -142,6 +152,37 @@ func statusError(provider string, status int, retryAfter time.Duration) *Error {
 	default:
 		return providerError(CodeRejected, provider, "provider rejected the request", 0, nil)
 	}
+}
+
+// providerReason turns the start of a provider's error reply into one short line for the engine log.
+//
+// It prefers the error message inside a JSON reply and falls back to the raw text.
+// The result is never sent to callers.
+func providerReason(body []byte) string {
+	var reply struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+	}
+	text := string(body)
+	if json.Unmarshal(body, &reply) == nil {
+		var inner struct {
+			Message string `json:"message"`
+		}
+		var plain string
+		switch {
+		case json.Unmarshal(reply.Error, &inner) == nil && inner.Message != "":
+			text = inner.Message
+		case json.Unmarshal(reply.Error, &plain) == nil && plain != "":
+			text = plain
+		case reply.Message != "":
+			text = reply.Message
+		}
+	}
+	text = strings.Join(strings.Fields(strings.ToValidUTF8(text, "")), " ")
+	if runes := []rune(text); len(runes) > maxReasonRunes {
+		text = string(runes[:maxReasonRunes]) + "…"
+	}
+	return text
 }
 
 // parseRetryAfter reads a Retry-After header given in seconds or as an HTTP date.

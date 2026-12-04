@@ -36,6 +36,7 @@ type Error struct {
 	TripsCircuit bool
 	RetryAfter   time.Duration
 	NotOffered   bool
+	Detail       string
 	Err          error
 }
 

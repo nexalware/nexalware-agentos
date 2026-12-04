@@ -78,7 +78,7 @@ func TestAFailedRunSaysWhyWithACode(t *testing.T) {
 	h := newHarness(t, down, down)
 	var logs bytes.Buffer
 	h.module.log.Store(slog.New(slog.NewJSONHandler(&logs, nil)))
-	out := drive(start(t, t.Context(), h, agentSpec("helper"), "Hi"), nil)
+	out := drive(start(t, t.Context(), h, agentSpec("crew_agent"), "Hi"), nil)
 	if out.err == nil {
 		t.Fatal("the run did not fail")
 	}

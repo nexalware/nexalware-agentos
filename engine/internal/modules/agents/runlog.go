@@ -12,9 +12,9 @@ import (
 
 // Kinds of run in the owner's log.
 const (
-	kindAgent  = "agent"
-	kindTool   = "agent_tool"
-	kindHelper = "helper"
+	kindAgent     = "agent"
+	kindTool      = "agent_tool"
+	kindCrewAgent = "crew_agent"
 )
 
 // runRecord is one run in the owner's log: what it did and cost, and the runs it started. It never
@@ -22,12 +22,12 @@ const (
 //
 // Fields:
 //
-//	Kind: agent for the run the SDK started, agent_tool for an agent used as a tool, helper for a helper.
-//	Outcome: ok or failed for agents; done, failed or cancelled for helpers.
+//	Kind: agent for the run the SDK started, agent_tool for an agent used as a tool, crew agent for a crew agent.
+//	Outcome: ok or failed for agents; done, failed or cancelled for crew agents.
 //	Reason: A stable code when the run failed, e.g. upstream_unavailable or timeout.
 //	Millis: How long the run took, in milliseconds.
 //	CostUSD: This run's own cost, without the runs it started, rounded to a millionth of a dollar.
-//	Team: The agents used as tools and the helpers this run started, in the order they ended.
+//	Team: The agents used as tools and the crew agents this run started, in the order they ended.
 type runRecord struct {
 	Run       string         `json:"run"`
 	Agent     string         `json:"agent"`

@@ -28,7 +28,8 @@ func tryAgent(args []string) error {
 	maxSteps := flags.Int("max-steps", 0, "most model calls; 0 for the engine default")
 	maxCost := flags.Float64("max-cost", 0, "most US dollars the run may spend; 0 for no limit")
 	timeout := flags.Duration("timeout", 0, "how long the run may take, e.g. 2m; 0 for the engine default")
-	helpers := flags.Int("helpers", -1, "how many helpers may work at once; -1 for the engine default, 0 for none")
+	crewAgents := flags.Int("crew-agents", -1, "how many crew agents may work at once; -1 for the engine default, 0 for none")
+	flags.IntVar(crewAgents, "helpers", -1, "the old name of -crew-agents")
 	flags.Parse(args)
 	if flags.NArg() != 1 || strings.TrimSpace(flags.Arg(0)) == "" {
 		fail(usageText)
@@ -44,8 +45,8 @@ func tryAgent(args []string) error {
 	if *timeout > 0 {
 		agent.Limits.TimeoutSeconds = ptr(timeout.Seconds())
 	}
-	if *helpers >= 0 {
-		agent.Helpers = ptr(int32(*helpers))
+	if *crewAgents >= 0 {
+		agent.CrewAgents = ptr(int32(*crewAgents))
 	}
 	start := &agentosv1.StartRun{
 		Agent:  agent,
@@ -92,8 +93,8 @@ func runAgent(ctx context.Context, ui *termui.UI, client agentosv1.EngineClient,
 		switch e := event.GetEvent().(type) {
 		case *agentosv1.AgentEvent_Started:
 			note := "it works alone"
-			if n := e.Started.GetHelpers(); n > 0 {
-				note = fmt.Sprintf("it can lead up to %d helpers at once", n)
+			if n := e.Started.GetCrewAgents(); n > 0 {
+				note = fmt.Sprintf("it can lead up to %d crew agents at once", n)
 			}
 			spin.Done("Using "+e.Started.GetModel(), note)
 			if advice := e.Started.GetAdvice(); advice != "" {
@@ -123,7 +124,7 @@ func progressed(ui *termui.UI, spin *termui.Spinner, p *agentosv1.Progress) *ter
 		return spin
 	}
 	switch p.GetKind() {
-	case agentosv1.ProgressKind_PROGRESS_KIND_HELPER_FAILED, agentosv1.ProgressKind_PROGRESS_KIND_MESSAGE_REFUSED:
+	case agentosv1.ProgressKind_PROGRESS_KIND_CREW_AGENT_FAILED, agentosv1.ProgressKind_PROGRESS_KIND_MESSAGE_REFUSED:
 		spin.Fail(text)
 	default:
 		spin.Done(text, "")
@@ -142,8 +143,8 @@ func showAnswer(ui *termui.UI, done *agentosv1.RunCompleted, took time.Duration)
 	}
 	parts := []string{fmt.Sprintf("%.1fs", took.Seconds()), plural(int(done.GetSteps()), "step"),
 		plural(int(done.GetToolCalls()), "tool call")}
-	if n := len(done.GetHelpers()); n > 0 {
-		parts = append(parts, plural(n, "helper"))
+	if n := len(done.GetCrewAgents()); n > 0 {
+		parts = append(parts, plural(n, "crew agent"))
 	}
 	switch {
 	case done.GetCostKnown() && done.GetCostUsd() == 0:

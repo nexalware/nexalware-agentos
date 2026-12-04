@@ -14,7 +14,7 @@ import (
 // AliasProvider is the reserved prefix of tier aliases such as "nexalware/standard".
 const AliasProvider = "nexalware"
 
-// AgentAlias picks models that call tools and lead helpers well; it is the default model of agents.
+// AgentAlias picks models that call tools and lead crew agents well; it is the default model of agents.
 const AgentAlias = AliasProvider + "/agent"
 
 //go:embed catalog.toml
@@ -65,10 +65,11 @@ type ChatModel struct {
 
 // Model features, each set only after live tests.
 const (
-	FeatureTools     = "tools"
-	FeatureHelpers   = "helpers"
-	FeatureWebSearch = "web_search"
-	FeatureCommands  = "commands"
+	FeatureTools         = "tools"
+	FeatureCrewAgents    = "crew_agents"
+	oldFeatureCrewAgents = "helpers"
+	FeatureWebSearch     = "web_search"
+	FeatureCommands      = "commands"
 )
 
 // CommandTool is the built-in tool that runs commands; requests offering it prefer models that passed the commands test.
@@ -206,6 +207,7 @@ func LoadCatalog(data []byte) (*Catalog, error) {
 		if m.MinImageSide == 0 {
 			m.MinImageSide = 1
 		}
+		m.Features = renameFeatures(m.Features)
 		if err := validateChatModel(*m); err != nil {
 			return nil, err
 		}
@@ -271,6 +273,16 @@ func (c *Catalog) speechModel(name string) (AudioModel, bool) {
 	return AudioModel{}, false
 }
 
+// renameFeatures reads features saved under an older name, so files written before a rename work.
+func renameFeatures(features []string) []string {
+	for i, f := range features {
+		if f == oldFeatureCrewAgents {
+			features[i] = FeatureCrewAgents
+		}
+	}
+	return features
+}
+
 // validateChatModel checks one entry's fields.
 func validateChatModel(m ChatModel) error {
 	switch {
@@ -291,12 +303,12 @@ func validateChatModel(m ChatModel) error {
 		}
 	}
 	for _, feature := range m.Features {
-		if !slices.Contains([]string{FeatureTools, FeatureHelpers, FeatureWebSearch, FeatureCommands}, feature) {
+		if !slices.Contains([]string{FeatureTools, FeatureCrewAgents, FeatureWebSearch, FeatureCommands}, feature) {
 			return fmt.Errorf("model catalog entry %q has unknown feature %q", m.Model, feature)
 		}
 	}
-	if m.Has(FeatureHelpers) && !m.Has(FeatureTools) {
-		return fmt.Errorf("model catalog entry %q has helpers without tools", m.Model)
+	if m.Has(FeatureCrewAgents) && !m.Has(FeatureTools) {
+		return fmt.Errorf("model catalog entry %q has crew agents without tools", m.Model)
 	}
 	if m.Has(FeatureCommands) && !m.Has(FeatureTools) {
 		return fmt.Errorf("model catalog entry %q has commands without tools", m.Model)
@@ -331,6 +343,7 @@ func (c *Catalog) WithOwner(chat []ChatModel, unavailable []Unavailable) (*Catal
 		if m.MinImageSide == 0 {
 			m.MinImageSide = 1
 		}
+		m.Features = renameFeatures(m.Features)
 		if err := validateChatModel(*m); err != nil {
 			return nil, fmt.Errorf("models.chat: %w", err)
 		}

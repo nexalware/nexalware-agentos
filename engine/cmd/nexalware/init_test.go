@@ -277,7 +277,7 @@ func TestTheGuideIsWrittenOnceAndNeverOverwritten(t *testing.T) {
 		t.Fatalf("created = %v, %v", created, err)
 	}
 	content, _ := os.ReadFile(guidePath)
-	for _, want := range []string{"nexalware agentos models check", "toolbox.files", "ask_in_terminal", "[tools.permissions]", "Never."} {
+	for _, want := range []string{"Welcome to Nexalware AgentOS", "nexalware agentos models check", "agent.run()", "ask_in_terminal", "[tools.permissions]", "Keep it secret"} {
 		if !strings.Contains(string(content), want) {
 			t.Errorf("the guide does not mention %q", want)
 		}

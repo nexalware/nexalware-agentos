@@ -147,7 +147,7 @@ func newHarnessWith(t *testing.T, catalogText string, alpha, beta reply) *harnes
 	service := models.NewService(router, runner, time.Minute, log)
 	h.module = &Module{service: func() *models.Service { return service }}
 	h.module.limit.Store(defaultMaxRuns)
-	h.module.helpers.Store(-1)
+	h.module.crewAgents.Store(-1)
 	h.module.log.Store(log)
 
 	listener := bufconn.Listen(1 << 20)
@@ -343,7 +343,7 @@ func weather(string) (string, error) {
 func TestAnswersWithoutTools(t *testing.T) {
 	h := newHarness(t, say("Hello there."), say("unused"))
 
-	out := drive(start(t, t.Context(), h, agentSpec("helper"), "Hi"), nil)
+	out := drive(start(t, t.Context(), h, agentSpec("crew_agent"), "Hi"), nil)
 
 	if out.err != nil || out.completed.GetText() != "Hello there." || out.text != "Hello there." {
 		t.Fatalf("out = %+v", out)
@@ -363,7 +363,7 @@ func TestAnswersWithoutTools(t *testing.T) {
 func TestRunsAToolAndAnswers(t *testing.T) {
 	h := newHarness(t, callThenSay("weather", `{"city":"Lagos"}`, "It is 31°C in Lagos."), say("unused"))
 
-	out := drive(start(t, t.Context(), h, agentSpec("helper", "weather"), "Weather in Lagos?"), map[string]toolFunc{"weather": weather})
+	out := drive(start(t, t.Context(), h, agentSpec("crew_agent", "weather"), "Weather in Lagos?"), map[string]toolFunc{"weather": weather})
 
 	if out.err != nil || out.completed.GetText() != "It is 31°C in Lagos." {
 		t.Fatalf("out = %+v", out)
@@ -397,7 +397,7 @@ func TestBadArgumentsAndUnknownToolsNeverReachTheSDK(t *testing.T) {
 		return models.Completion{Text: "Sorry.", Usage: usage()}, nil
 	}, say("unused"))
 
-	out := drive(start(t, t.Context(), h, agentSpec("helper", "weather"), "Weather?"), map[string]toolFunc{"weather": weather})
+	out := drive(start(t, t.Context(), h, agentSpec("crew_agent", "weather"), "Weather?"), map[string]toolFunc{"weather": weather})
 
 	if out.err != nil || len(out.toolCalls) != 0 || out.completed.GetToolCalls() != 0 {
 		t.Fatalf("out = %+v", out)
@@ -426,7 +426,7 @@ func TestToolErrorsAndSlowToolsGoBackToTheModel(t *testing.T) {
 	}, say("unused"))
 	tools := map[string]toolFunc{"broken": func(string) (string, error) { return "", errors.New("service down") }}
 
-	out := drive(start(t, t.Context(), h, agentSpec("helper", "broken", "slow"), "Weather?"), tools)
+	out := drive(start(t, t.Context(), h, agentSpec("crew_agent", "broken", "slow"), "Weather?"), tools)
 
 	if out.err != nil || out.completed.GetText() != "Neither worked." {
 		t.Fatalf("out = %+v", out)
@@ -443,7 +443,7 @@ func TestStepLimitAsksForAnAnswer(t *testing.T) {
 		return models.Completion{Text: fmt.Sprintf("Partial after %d.", toolResults(req)), Usage: usage(),
 			ToolCalls: []models.ToolCall{{ID: fmt.Sprint(toolResults(req)), Name: "weather", Arguments: `{"city":"Kano"}`}}}, nil
 	}, say("unused"))
-	a := agentSpec("helper", "weather")
+	a := agentSpec("crew_agent", "weather")
 	steps := int32(3)
 	a.Limits = &agentosv1.AgentLimits{MaxSteps: &steps}
 
@@ -460,7 +460,7 @@ func TestStepLimitAsksForAnAnswer(t *testing.T) {
 
 func TestCostLimitStopsTheRun(t *testing.T) {
 	h := newHarness(t, callThenSay("weather", `{"city":"Lagos"}`, "unused"), say("unused"))
-	a := agentSpec("helper", "weather")
+	a := agentSpec("crew_agent", "weather")
 	budget := 0.0005
 	a.Limits = &agentosv1.AgentLimits{MaxCostUsd: &budget}
 
@@ -473,7 +473,7 @@ func TestCostLimitStopsTheRun(t *testing.T) {
 
 func TestRunTimeoutEndsTheRun(t *testing.T) {
 	h := newHarness(t, callThenSay("weather", `{"city":"Lagos"}`, "unused"), say("unused"))
-	a := agentSpec("helper", "weather")
+	a := agentSpec("crew_agent", "weather")
 	timeout := 1.0
 	a.Limits = &agentosv1.AgentLimits{TimeoutSeconds: &timeout}
 	began := time.Now()
@@ -487,7 +487,7 @@ func TestRunTimeoutEndsTheRun(t *testing.T) {
 
 func TestCancelStopsTheRun(t *testing.T) {
 	h := newHarness(t, callThenSay("weather", `{"city":"Lagos"}`, "unused"), say("unused"))
-	stream := start(t, t.Context(), h, agentSpec("helper", "weather"), "Weather?")
+	stream := start(t, t.Context(), h, agentSpec("crew_agent", "weather"), "Weather?")
 	for {
 		event, err := stream.Recv()
 		if err != nil {
@@ -522,7 +522,7 @@ func TestAnotherModelContinuesMidRun(t *testing.T) {
 		return models.Completion{}, &models.Error{Code: models.CodeUnavailable, Message: "alpha is down", Retryable: true}
 	}
 
-	out := drive(start(t, t.Context(), h, agentSpec("helper", "weather"), "Weather?"), map[string]toolFunc{"weather": weather})
+	out := drive(start(t, t.Context(), h, agentSpec("crew_agent", "weather"), "Weather?"), map[string]toolFunc{"weather": weather})
 
 	if out.err != nil || out.completed.GetText() != "Beta finished: 31°C." {
 		t.Fatalf("out = %+v", out)
@@ -541,14 +541,14 @@ func TestAnotherModelContinuesMidRun(t *testing.T) {
 func TestBadStartsAreRefused(t *testing.T) {
 	h := newHarness(t, say("unused"), say("unused"))
 	withTool := func(change func(*agentosv1.ToolSpec)) *agentosv1.AgentSpec {
-		a := agentSpec("helper", "weather")
+		a := agentSpec("crew_agent", "weather")
 		change(a.Tools[0])
 		return a
 	}
 	cases := map[string]*agentosv1.AgentSpec{
 		"no name":            {Name: ""},
 		"bad name":           {Name: "has space"},
-		"duplicate tool":     agentSpec("helper", "weather", "weather"),
+		"duplicate tool":     agentSpec("crew_agent", "weather", "weather"),
 		"no description":     withTool(func(t *agentosv1.ToolSpec) { t.Description = "" }),
 		"schema not object":  withTool(func(t *agentosv1.ToolSpec) { t.ParametersJson = `{"type":"string"}` }),
 		"schema not json":    withTool(func(t *agentosv1.ToolSpec) { t.ParametersJson = `{` }),
@@ -670,7 +670,7 @@ func TestMessageDuringAToolJoinsTheNextStep(t *testing.T) {
 		}
 		return models.Completion{Text: "Lagos 31°C; Kano noted.", Usage: usage()}, nil
 	}, say("unused"))
-	stream := start(t, t.Context(), h, agentSpec("helper", "weather"), "Weather in Lagos?")
+	stream := start(t, t.Context(), h, agentSpec("crew_agent", "weather"), "Weather in Lagos?")
 	tools := map[string]toolFunc{"weather": func(string) (string, error) {
 		_ = stream.Send(addMessage("Also Kano, please.", false))
 		time.Sleep(50 * time.Millisecond)
@@ -700,7 +700,7 @@ func TestMessageDuringTheAnswerIsAnsweredToo(t *testing.T) {
 		return models.Completion{Text: "Lagos is 31°C.", Usage: usage()}, nil
 	}, say("unused"))
 	h.alpha.between = 200 * time.Millisecond
-	stream := start(t, t.Context(), h, agentSpec("helper"), "Weather in Lagos?")
+	stream := start(t, t.Context(), h, agentSpec("crew_agent"), "Weather in Lagos?")
 	var out outcome
 	for {
 		event, err := stream.Recv()
@@ -735,7 +735,7 @@ func TestInterruptStopsTheReplyAtOnce(t *testing.T) {
 		return models.Completion{Text: "A very long answer in Celsius...", Usage: usage()}, nil
 	}, say("unused"))
 	h.alpha.between, h.alpha.slowText = 10*time.Second, "A very long answer in Celsius..."
-	stream := start(t, t.Context(), h, agentSpec("helper"), "Weather in Lagos?")
+	stream := start(t, t.Context(), h, agentSpec("crew_agent"), "Weather in Lagos?")
 	began := time.Now()
 	for {
 		event, err := stream.Recv()
@@ -759,7 +759,7 @@ func TestInterruptStopsTheReplyAtOnce(t *testing.T) {
 
 func TestTooManyWaitingMessagesAreRefusedNotDropped(t *testing.T) {
 	h := newHarness(t, callThenSay("weather", `{"city":"Lagos"}`, "Done."), say("unused"))
-	stream := start(t, t.Context(), h, agentSpec("helper", "weather"), "Weather?")
+	stream := start(t, t.Context(), h, agentSpec("crew_agent", "weather"), "Weather?")
 	tools := map[string]toolFunc{"weather": func(string) (string, error) {
 		for i := range maxWaiting + 4 {
 			_ = stream.Send(addMessage(fmt.Sprintf("note %d", i), false))
@@ -787,7 +787,7 @@ func TestANewMessageGetsFreshSteps(t *testing.T) {
 		}
 		return models.Completion{Usage: usage(), ToolCalls: []models.ToolCall{{ID: fmt.Sprint(toolResults(req)), Name: "weather", Arguments: `{"city":"Kano"}`}}}, nil
 	}, say("unused"))
-	a := agentSpec("helper", "weather")
+	a := agentSpec("crew_agent", "weather")
 	steps := int32(2)
 	a.Limits = &agentosv1.AgentLimits{MaxSteps: &steps}
 	stream := start(t, t.Context(), h, a, "Weather?")
@@ -807,7 +807,7 @@ func TestANewMessageGetsFreshSteps(t *testing.T) {
 
 func TestDefaultModelIsTheAgentAlias(t *testing.T) {
 	h := newHarness(t, say("Hi."), say("unused"))
-	a := agentSpec("helper")
+	a := agentSpec("crew_agent")
 	a.Model = ""
 
 	out := drive(start(t, t.Context(), h, a, "Hi"), nil)
@@ -820,24 +820,24 @@ func TestDefaultModelIsTheAgentAlias(t *testing.T) {
 	}
 }
 
-func TestAdviceWhenTheModelCannotLeadHelpers(t *testing.T) {
+func TestAdviceWhenTheModelCannotLeadCrewAgents(t *testing.T) {
 	h := newHarness(t, say("Hi."), say("unused"))
 	zero := int32(0)
 	cases := []struct {
-		name    string
-		model   string
-		helpers *int32
-		want    string
+		name       string
+		model      string
+		crewAgents *int32
+		want       string
 	}{
 		{"tier without leaders", "nexalware/standard", nil, "The nexalware/standard models are not yet tested at splitting big tasks"},
 		{"small catalog model", "alpha/s", nil, "alpha/s is fast and cheap but not reliable at splitting big tasks"},
 		{"unknown model", "alpha/custom", nil, "alpha/custom is not yet tested"},
-		{"helpers off", "alpha/s", &zero, ""},
+		{"crew agents off", "alpha/s", &zero, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			a := agentSpec("helper")
-			a.Model, a.Helpers = c.model, c.helpers
+			a := agentSpec("crew_agent")
+			a.Model, a.CrewAgents = c.model, c.crewAgents
 
 			out := drive(start(t, t.Context(), h, a, "Hi"), nil)
 
@@ -852,15 +852,15 @@ func TestAdviceWhenTheModelCannotLeadHelpers(t *testing.T) {
 	}
 }
 
-func TestHelpersOutOfRangeAreRefused(t *testing.T) {
+func TestCrewAgentsOutOfRangeAreRefused(t *testing.T) {
 	h := newHarness(t, say("Hi."), say("unused"))
 	many := int32(17)
-	a := agentSpec("helper")
-	a.Helpers = &many
+	a := agentSpec("crew_agent")
+	a.CrewAgents = &many
 
 	out := drive(start(t, t.Context(), h, a, "Hi"), nil)
 
-	if status.Code(out.err) != codes.InvalidArgument || !strings.Contains(out.err.Error(), "helpers must be between 0 and 16") {
+	if status.Code(out.err) != codes.InvalidArgument || !strings.Contains(out.err.Error(), "crew_agents must be between 0 and 16") {
 		t.Fatalf("err = %v", out.err)
 	}
 }
@@ -889,7 +889,7 @@ func texts(req models.Request) []string {
 func TestRemembersTheThread(t *testing.T) {
 	h := newHarness(t, callThenSay("weather", `{"city":"Lagos"}`, "It is 31°C in Lagos."), say("unused"))
 	withMemory(t, h, memory.Settings{})
-	a := agentSpec("helper", "weather")
+	a := agentSpec("crew_agent", "weather")
 	a.Memory = true
 	tools := map[string]toolFunc{"weather": weather}
 
@@ -930,7 +930,7 @@ func TestRemembersTheThread(t *testing.T) {
 func TestMemoryNeedsAThread(t *testing.T) {
 	h := newHarness(t, say("unused"), say("unused"))
 	withMemory(t, h, memory.Settings{})
-	a := agentSpec("helper")
+	a := agentSpec("crew_agent")
 	a.Memory = true
 
 	out := drive(startIn(t, t.Context(), h, a, "Hi", ""), nil)
@@ -943,7 +943,7 @@ func TestMemoryNeedsAThread(t *testing.T) {
 func TestMemoryTurnedOffIsExplainedToTheDeveloper(t *testing.T) {
 	h := newHarness(t, say("Hi."), say("unused"))
 	withMemory(t, h, memory.Settings{Store: memory.StoreNone})
-	a := agentSpec("helper")
+	a := agentSpec("crew_agent")
 	a.Memory = true
 
 	out := drive(startIn(t, t.Context(), h, a, "Hi", "chat-1"), nil)

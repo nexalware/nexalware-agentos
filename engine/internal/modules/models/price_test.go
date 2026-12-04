@@ -48,11 +48,11 @@ func TestBuiltinCatalogHasTestedFeaturesAndPrices(t *testing.T) {
 func TestCatalogRefusesBadFeaturesAndPrices(t *testing.T) {
 	entry := "[[chat]]\nmodel = \"x/m\"\ntier = \"small\"\ncontext_window = 10\n"
 	for name, extra := range map[string]string{
-		"unknown feature":       `features = ["telepathy"]`,
-		"helpers without tools": `features = ["helpers"]`,
-		"negative price":        `price = { input = -1, output = 1 }`,
-		"long without limit":    `price = { input = 1, output = 1, long = { input = 2, output = 2 } }`,
-		"unknown price field":   `price = { input = 1, output = 1, per_image = 2 }`,
+		"unknown feature":           `features = ["telepathy"]`,
+		"crew agents without tools": `features = ["crew_agents"]`,
+		"negative price":            `price = { input = -1, output = 1 }`,
+		"long without limit":        `price = { input = 1, output = 1, long = { input = 2, output = 2 } }`,
+		"unknown price field":       `price = { input = 1, output = 1, per_image = 2 }`,
 	} {
 		if _, err := LoadCatalog([]byte(entry + extra + "\n")); err == nil {
 			t.Errorf("%s was accepted", name)

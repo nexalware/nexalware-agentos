@@ -32,9 +32,9 @@ func researcher() *agentosv1.AgentSpec {
 	return a
 }
 
-func writer(helpers ...*agentosv1.AgentSpec) *agentosv1.AgentSpec {
+func writer(crewAgents ...*agentosv1.AgentSpec) *agentosv1.AgentSpec {
 	w := &agentosv1.AgentSpec{Name: "writer", Model: "nexalware/standard", Instructions: "You write."}
-	for _, h := range helpers {
+	for _, h := range crewAgents {
 		w.Tools = append(w.Tools, asTool(h))
 	}
 	return w

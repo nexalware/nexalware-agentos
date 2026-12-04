@@ -84,7 +84,7 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 		}
 		return answer, nil
 	})
-	r.formTeam(int(s.module.helpers.Load()))
+	r.formTeam(int(s.module.crewAgents.Load()))
 	ctx, stop := context.WithCancelCause(base)
 	defer stop(nil)
 	go r.clock.watch(ctx, stop)
@@ -103,9 +103,9 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 	go func() { sent <- send(stream, r.events, cancel) }()
 
 	completed, err := r.execute(ctx, input)
-	helpers := r.endTeam()
+	crewAgents := r.endTeam()
 	if err == nil {
-		r.finish(completed, helpers)
+		r.finish(completed, crewAgents)
 		if store != nil {
 			r.save(ctx, store, completed)
 		}
@@ -134,9 +134,9 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 	return nil
 }
 
-// finish adds the helpers' summaries to the result, and the cost of helpers that ended after the answer.
-func (r *run) finish(completed *agentosv1.RunCompleted, helpers []*agentosv1.HelperSummary) {
-	completed.Helpers = helpers
+// finish adds the crew agents' summaries to the result, and the cost of crew agents that ended after the answer.
+func (r *run) finish(completed *agentosv1.RunCompleted, crewAgents []*agentosv1.CrewAgentSummary) {
+	completed.CrewAgents = crewAgents
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	completed.Usage, completed.CostUsd, completed.CostKnown = models.ProtoUsage(r.s.usage), r.s.cost, r.s.costKnown

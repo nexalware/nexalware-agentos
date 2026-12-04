@@ -150,9 +150,9 @@ const settingsTemplate = `# Nexalware AgentOS settings for this computer.
 # How many agents may run at once; more are refused as busy, never slowed down.
 # most_agents_at_once = 256
 
-# The most helpers any agent may run at once for big tasks; 0 turns helpers off.
+# The most crew agents any agent may run at once for big tasks; 0 turns crew agents off.
 # Unset lets each agent choose (4 by default, at most 16).
-# helpers = 4
+# crew_agents = 4
 
 
 # ── Advanced ──────────────────────────────────────────────────────────────────

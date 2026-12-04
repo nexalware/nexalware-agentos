@@ -287,12 +287,12 @@ def test_advice_reaches_the_developer_once(engine: Engine) -> None:
     assert "nexalware/agent" in str(caught[0].message)
 
 
-def test_helpers_off_hides_the_advice(engine: Engine) -> None:
+def test_crew_agents_off_hides_the_advice(engine: Engine) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", AgentAdvice)
-        Agent(MODEL, helpers=0, engine=engine).run("hi")
+        Agent(MODEL, crew_agents=0, engine=engine).run("hi")
     with pytest.raises(ValueError, match="between 0 and 16"):
-        Agent(MODEL, helpers=17)
+        Agent(MODEL, crew_agents=17)
 
 
 def sent_texts() -> list[str]:

@@ -4,6 +4,17 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- `agent.run()` with no message opens a conversation in the terminal, like a chat: the person types, the agent answers and remembers, until `/exit`. `agent.run("task", keep_talking=True)` starts with a task and then keeps talking. Answers are drawn as formatted text (headings, lists, tables, coloured code), steps show as they happen, and each answer ends with its model, steps and cost. Ctrl+C stops an answer; `/new`, `/cost`, `/help` and `/exit` are built in. With no approver, questions are asked in the terminal. The conversation is forgotten on leaving unless the agent has `memory=True`. With no person at a terminal it raises an error at once instead of waiting.
+- `Agent(title=...)` names the conversation screen; "Nexalware AgentOS" by default.
+- The SDK now depends on `rich` for the conversation screen.
+- A "Use cases, with complete code" section in the README and on PyPI (also `docs/use-cases.md`): 29 complete programs, from a script to a web app, a phone app, a desktop app, Telegram, Slack, Discord, WhatsApp, voice, scheduled jobs and a remote engine. Every example in the README now shows all its imports and definitions, so it runs as written.
+
+### Changed
+- **Helpers are now called crew agents**, everywhere: `Agent(crew_agents=4)`, `reply.crew_agents` with `CrewAgentSummary` items, progress events `crew_agent_started`, `crew_agent_finished`, `crew_agent_failed` and `crew_agent_cancelled`, messages such as "Started a crew agent: Nigeria", `[agents] crew_agents` and the model feature `crew_agents` in `nexalware.toml`, `nexalware agentos run -crew-agents n`, and the tools the leading model uses (`start_crew_agent`, `list_crew_agents`, `cancel_crew_agent`). The old names `Agent(helpers=...)`, `[agents] helpers`, `features = ["helpers"]` and `-helpers` still work for now; `Agent(helpers=...)` warns. The protocol keeps its field numbers, so older SDKs still talk to the new engine.
+- When a provider says a request is too large for it (HTTP 413, such as Groq's free-tier tokens-per-minute cap), the engine now moves on to the next model instead of ending the run. The engine log also records the provider's own reason (one short line, never sent to callers) whenever a provider refuses a call.
+- `ask_in_terminal` is easier to read. Each question sits in a frame headed with what kind of action it is ("Changes files", "Runs a command"); actions that are hard to undo (deleting, moving, installing, spending money) are headed "CAREFUL" in red. Each argument gets its own labelled line. File changes show removed text as red `-` lines and new text as green `+` lines; commands show one step per line (split at `&&`, `||`, `;` and `|` outside quotes), long lines wrap at spaces without losing a character, and the heading names the programs the command runs. Long contents show their line count and the first 12 lines (40 in all); `v` opens every line in a scrolling viewer (`q` closes it). The `+`, `-` and `$` marks stay without colour, which is used only on a real terminal and never with `NO_COLOR`. Control, hidden and text-reversing characters in the arguments are shown as visible codes, so a call cannot rewrite or hide part of the question.
+
 ## [0.2.0a2] - 2026-12-04
 
 Everything since the first open-source release; 0.2.0a1 was an early preview of agents.

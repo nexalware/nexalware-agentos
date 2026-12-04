@@ -142,7 +142,7 @@ func setUp(ui *termui.UI, start func(string) (*agentosv1.StatusResponse, bool, e
 func showNextSteps(ui *termui.UI, configured bool) {
 	ui.Section("What you can build")
 	ui.Line("• Agents that use your tools, remember conversations and ask before risky actions")
-	ui.Line("• Teams of agents, and helpers that split big jobs")
+	ui.Line("• Teams of agents, and crew agents that split big jobs")
 	ui.Line("• Voice and image apps, on any major AI model or free local models")
 	ui.Outro("Next steps")
 	step := 1

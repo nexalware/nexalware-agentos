@@ -524,7 +524,7 @@ message StartRun {
 //   name: 1-64 letters, digits, - or _; names memory and logs.
 //   model: A model or tier; empty means "nexalware/agent".
 //   memory: Keep the thread's history in the owner's memory store.
-//   helpers: How many helpers may run at once; unset means 4, 0 turns them off, at most 16.
+//   crew_agents: How many crew agents may run at once; unset means 4, 0 turns them off, at most 16.
 message AgentSpec {
   string name = 1;
   string model = 2;
@@ -532,7 +532,7 @@ message AgentSpec {
   bool memory = 4;
   AgentLimits limits = 5;
   repeated ToolSpec tools = 6;
-  optional int32 helpers = 7;
+  optional int32 crew_agents = 7;
 }
 
 // AgentLimits bound a run; unset fields take the engine's defaults.
@@ -540,7 +540,7 @@ message AgentSpec {
 // Fields:
 //   max_steps: Model calls per run; default 8.
 //   timeout_seconds: The whole run, tools included, time waiting for approval excluded; default 120.
-//   max_cost_usd: Total cost, helpers included; unset means no limit.
+//   max_cost_usd: Total cost, crew agents included; unset means no limit.
 //   approval_timeout_seconds: How long to wait for each approval; default 300, at most 3600.
 message AgentLimits {
   optional int32 max_steps = 1;
@@ -702,7 +702,7 @@ message ApprovalDecision {
   bool always = 7;
 }
 
-// CancelRun stops the run and every helper.
+// CancelRun stops the run and every crew agent.
 message CancelRun {}
 
 // AgentEvent is one event of a RunAgent stream.
@@ -739,13 +739,13 @@ message SignInRequired {
 //
 // Fields:
 //   model: The model that leads the run; it may change on fallback.
-//   helpers: Helpers allowed at once; 0 when off or the model cannot lead them.
+//   crew_agents: Crew agents allowed at once; 0 when off or the model cannot lead them.
 //   advice: Plain words for the developer, never the end user, e.g. that the model cannot
-//     lead helpers and what to use instead; empty when there is nothing to say.
+//     lead crew agents and what to use instead; empty when there is nothing to say.
 message RunStarted {
   string run_id = 1;
   string model = 2;
-  int32 helpers = 3;
+  int32 crew_agents = 3;
   string advice = 4;
 }
 
@@ -756,10 +756,10 @@ message RunStarted {
 // command; message is the command.
 enum ProgressKind {
   PROGRESS_KIND_UNSPECIFIED = 0;
-  PROGRESS_KIND_HELPER_STARTED = 1;
-  PROGRESS_KIND_HELPER_FINISHED = 2;
-  PROGRESS_KIND_HELPER_FAILED = 3;
-  PROGRESS_KIND_HELPER_CANCELLED = 4;
+  PROGRESS_KIND_CREW_AGENT_STARTED = 1;
+  PROGRESS_KIND_CREW_AGENT_FINISHED = 2;
+  PROGRESS_KIND_CREW_AGENT_FAILED = 3;
+  PROGRESS_KIND_CREW_AGENT_CANCELLED = 4;
   PROGRESS_KIND_TOOL_STARTED = 5;
   PROGRESS_KIND_TOOL_FINISHED = 6;
   PROGRESS_KIND_MESSAGE_RECEIVED = 7;
@@ -772,10 +772,10 @@ enum ProgressKind {
 // Progress says what is happening, in plain words fit for the end user.
 //
 // Fields:
-//   run_id: The run it is about: the agent's or a helper's.
-//   parent_run_id: The agent's run when run_id is a helper.
-//   task: A helper's task, in a few words.
-//   message: e.g. "Started a helper: Nigeria"; never technical details, except the command of
+//   run_id: The run it is about: the agent's or a crew agent's.
+//   parent_run_id: The agent's run when run_id is a crew agent.
+//   task: A crew agent's task, in a few words.
+//   message: e.g. "Started a crew agent: Nigeria"; never technical details, except the command of
 //     COMMAND_RAN.
 //   path: FILE_CHANGED: the file or folder, from the starting folder when inside it, else with the
 //     home folder as ~.
@@ -798,7 +798,7 @@ message Progress {
 // ToolCallRequested asks the SDK to run one of its function tools.
 //
 // Fields:
-//   run_id: The run that asked: the agent's or a helper's.
+//   run_id: The run that asked: the agent's or a crew agent's.
 //   arguments_json: Already checked against the tool's JSON Schema.
 //   idempotency_key: The same for a retried call, so it can be recognised.
 //   timeout_seconds: The SDK should answer within this time.
@@ -846,22 +846,22 @@ message ApprovalRequired {
   bool can_approve_always = 13;
 }
 
-// HelperOutcome is how a helper ended.
-enum HelperOutcome {
-  HELPER_OUTCOME_UNSPECIFIED = 0;
-  HELPER_OUTCOME_COMPLETED = 1;
-  HELPER_OUTCOME_FAILED = 2;
-  HELPER_OUTCOME_CANCELLED = 3;
+// CrewAgentOutcome is how a crew agent ended.
+enum CrewAgentOutcome {
+  CREW_AGENT_OUTCOME_UNSPECIFIED = 0;
+  CREW_AGENT_OUTCOME_COMPLETED = 1;
+  CREW_AGENT_OUTCOME_FAILED = 2;
+  CREW_AGENT_OUTCOME_CANCELLED = 3;
 }
 
-// HelperSummary is one helper's task, outcome, time and cost.
+// CrewAgentSummary is one crew agent's task, outcome, time and cost.
 //
 // Fields:
 //   cost_usd: 0 with cost_known false when a model has no price.
-message HelperSummary {
+message CrewAgentSummary {
   string run_id = 1;
   string task = 2;
-  HelperOutcome outcome = 3;
+  CrewAgentOutcome outcome = 3;
   string model = 4;
   double seconds = 5;
   Usage usage = 6;
@@ -874,8 +874,8 @@ message HelperSummary {
 // Fields:
 //   text: The final answer; it stands on its own.
 //   updates: What the agent told the user along the way.
-//   steps: Model calls made by the agent, helpers excluded.
-//   usage, cost_usd: The whole run, helpers included.
+//   steps: Model calls made by the agent, crew agents excluded.
+//   usage, cost_usd: The whole run, crew agents included.
 //   incomplete: Time or budget ran short; text says which parts are missing.
 message RunCompleted {
   string run_id = 1;
@@ -886,7 +886,7 @@ message RunCompleted {
   Usage usage = 6;
   double cost_usd = 7;
   bool cost_known = 8;
-  repeated HelperSummary helpers = 9;
+  repeated CrewAgentSummary crew_agents = 9;
   bool incomplete = 10;
 }
 

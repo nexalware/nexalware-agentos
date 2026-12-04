@@ -18,7 +18,7 @@ import (
 	"github.com/nexalware/agentos/engine/internal/termui"
 )
 
-// fakeEngine plays one agent run: it starts, starts a helper, asks for a tool, and answers.
+// fakeEngine plays one agent run: it starts, starts a crew agent, asks for a tool, and answers.
 type fakeEngine struct {
 	agentosv1.UnimplementedEngineServer
 	start      *agentosv1.StartRun
@@ -36,9 +36,9 @@ func (f *fakeEngine) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentCli
 	}
 	f.start = first.GetStart()
 	send := func(e *agentosv1.AgentEvent) { _ = stream.Send(e) }
-	send(&agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_Started{Started: &agentosv1.RunStarted{RunId: "run_1", Model: "groq/openai/gpt-oss-120b", Helpers: 4}}})
+	send(&agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_Started{Started: &agentosv1.RunStarted{RunId: "run_1", Model: "groq/openai/gpt-oss-120b", CrewAgents: 4}}})
 	send(&agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_Progress{Progress: &agentosv1.Progress{
-		Kind: agentosv1.ProgressKind_PROGRESS_KIND_HELPER_STARTED, Message: "Started a helper: prices in Lagos"}}})
+		Kind: agentosv1.ProgressKind_PROGRESS_KIND_CREW_AGENT_STARTED, Message: "Started a crew agent: prices in Lagos"}}})
 	send(&agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_ToolCall{ToolCall: &agentosv1.ToolCallRequested{CallId: "c1", Tool: "search"}}})
 	answer, err := stream.Recv()
 	if err != nil {
@@ -47,7 +47,7 @@ func (f *fakeEngine) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentCli
 	f.toolResult = answer.GetToolResult()
 	send(&agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_Completed{Completed: &agentosv1.RunCompleted{
 		RunId: "run_1", Text: "Rice costs more this month.\nBeans cost the same.", Steps: 3, ToolCalls: 2, CostUsd: 0.0031, CostKnown: true,
-		Helpers: []*agentosv1.HelperSummary{{RunId: "run_2"}}}}})
+		CrewAgents: []*agentosv1.CrewAgentSummary{{RunId: "run_2"}}}}})
 	return nil
 }
 
@@ -78,11 +78,11 @@ func TestRunShowsTheWorkTheAnswerAndTheCost(t *testing.T) {
 	text := screen.String()
 	for _, want := range []string{
 		"Running an agent on nexalware/agent",
-		"✓  Using groq/openai/gpt-oss-120b  it can lead up to 4 helpers at once",
-		"✓  Started a helper: prices in Lagos",
+		"✓  Using groq/openai/gpt-oss-120b  it can lead up to 4 crew agents at once",
+		"✓  Started a crew agent: prices in Lagos",
 		"Rice costs more this month.",
 		"Beans cost the same.",
-		"3 steps · 2 tool calls · 1 helper · $0.0031",
+		"3 steps · 2 tool calls · 1 crew agent · $0.0031",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the screen does not say %q:\n%s", want, text)

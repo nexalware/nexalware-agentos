@@ -27,7 +27,7 @@ const (
 	maxText      = 256
 )
 
-// sensitiveState is one agent's memory of its sensitive actions in a run, shared with its helpers so
+// sensitiveState is one agent's memory of its sensitive actions in a run, shared with its crew agents so
 // repeats and max_total hold across all of them. Waiting approvals live in the run's shared state.
 //
 // Fields:
@@ -202,7 +202,7 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []t
 		if reason != "" {
 			said += ": " + reason
 		}
-		return said + ". Do not try it again or ask a helper to; tell the user it was declined."
+		return said + ". Do not try it again or ask a crew agent to; tell the user it was declined."
 	case a.Repeat && !d.GetConfirmRepeat():
 		r.move(a, actions.AwaitingApproval, actions.Change{Status: actions.Rejected, Approver: approver,
 			Reason: "it repeats an earlier action of this run and the approver did not confirm the repeat"})
@@ -257,7 +257,7 @@ func onlyEveryTime(missing []tools.Need) bool {
 	return true
 }
 
-// decline remembers a call the approver said no to, for every agent and helper of the run, and with
+// decline remembers a call the approver said no to, for every agent and crew agent of the run, and with
 // forRun the whole tool.
 func (r *run) decline(tool, hash string, forRun bool) {
 	r.s.mu.Lock()

@@ -42,9 +42,9 @@ var (
 //
 // Fields:
 //
-//	parentID: The run that used this agent as a tool, or the agent of a helper; "" for the run the SDK started.
+//	parentID: The run that used this agent as a tool, or the agent of a crew agent; "" for the run the SDK started.
 //	quiet: The agent's words go to its parent's model, not to the user.
-//	team: The helpers this agent leads; nil when it cannot lead any.
+//	team: The crew agents this agent leads; nil when it cannot lead any.
 //	model: The model that answered the last step.
 type run struct {
 	id         string
@@ -277,7 +277,7 @@ func (r *run) step(ctx context.Context, messages []models.Message) (models.Compl
 	if !r.started {
 		r.started = true
 		if err := r.emit(ctx, &agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_Started{
-			Started: &agentosv1.RunStarted{RunId: r.id, Model: stream.Model, Helpers: r.teamSize(), Advice: r.advice},
+			Started: &agentosv1.RunStarted{RunId: r.id, Model: stream.Model, CrewAgents: r.teamSize(), Advice: r.advice},
 		}}); err != nil {
 			return models.Completion{}, err
 		}
@@ -346,7 +346,7 @@ func (r *run) answeredBy(model string) {
 	r.mu.Unlock()
 }
 
-// teamSize is how many helpers may work at once; 0 when the agent leads none.
+// teamSize is how many crew agents may work at once; 0 when the agent leads none.
 func (r *run) teamSize() int32 {
 	if r.team == nil {
 		return 0
@@ -488,7 +488,7 @@ func (r *run) runTools(ctx context.Context, calls []models.ToolCall) []models.Me
 	for i, c := range calls {
 		t, known := r.spec.tools[c.Name]
 		if r.team != nil && reserved(c.Name) {
-			t, known = helperSchemas[c.Name], true
+			t, known = crewAgentSchemas[c.Name], true
 		}
 		switch {
 		case i >= maxToolCallsPerStep:
@@ -506,7 +506,7 @@ func (r *run) runTools(ctx context.Context, calls []models.ToolCall) []models.Me
 		r.toolCalls++
 		r.usedTool(c.Name)
 		if reserved(c.Name) && c.Name != nextResult {
-			results[i] = r.helperTool(ctx, c, arguments)
+			results[i] = r.crewAgentTool(ctx, c, arguments)
 			continue
 		}
 		var missing []tools.Need
@@ -528,7 +528,7 @@ func (r *run) runTools(ctx context.Context, calls []models.ToolCall) []models.Me
 		go func() {
 			defer wg.Done()
 			if c.Name == nextResult && r.team != nil {
-				results[i] = r.helperTool(ctx, c, arguments)
+				results[i] = r.crewAgentTool(ctx, c, arguments)
 				return
 			}
 			if t.agent != nil {

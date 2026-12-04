@@ -21,6 +21,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Generic, Literal, TypeVar, get_type_hints, overload
 
+from nexalware_agentos import _ask
 from nexalware_agentos import actions as _actions
 from nexalware_agentos._engine import Engine, StreamCall, default_engine, events
 from nexalware_agentos._proto import engine_pb2 as pb
@@ -58,7 +59,7 @@ _LATE_NOTE = (
 )
 _NEVER_STARTED = "the tool never started: the run ended first"
 _log = logging.getLogger("nexalware_agentos")
-_MAX_HELPERS = 16
+_MAX_CREW_AGENTS = 16
 _MAX_DEPTH = 3
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TOOL_WORKERS = 8
@@ -67,10 +68,10 @@ _MAX_TEXT = 256
 _PROGRESS = {
     pb.PROGRESS_KIND_TOOL_STARTED: "tool_started",
     pb.PROGRESS_KIND_TOOL_FINISHED: "tool_finished",
-    pb.PROGRESS_KIND_HELPER_STARTED: "helper_started",
-    pb.PROGRESS_KIND_HELPER_FINISHED: "helper_finished",
-    pb.PROGRESS_KIND_HELPER_FAILED: "helper_failed",
-    pb.PROGRESS_KIND_HELPER_CANCELLED: "helper_cancelled",
+    pb.PROGRESS_KIND_CREW_AGENT_STARTED: "crew_agent_started",
+    pb.PROGRESS_KIND_CREW_AGENT_FINISHED: "crew_agent_finished",
+    pb.PROGRESS_KIND_CREW_AGENT_FAILED: "crew_agent_failed",
+    pb.PROGRESS_KIND_CREW_AGENT_CANCELLED: "crew_agent_cancelled",
     pb.PROGRESS_KIND_MESSAGE_RECEIVED: "message_received",
     pb.PROGRESS_KIND_MESSAGE_REFUSED: "message_refused",
     pb.PROGRESS_KIND_SYSTEM_ASKING: "system_asking",
@@ -85,7 +86,7 @@ _NOTICES = (
 
 
 class AgentAdvice(UserWarning):
-    """Advice for the developer about an agent, e.g. that its model cannot lead helpers.
+    """Advice for the developer about an agent, e.g. that its model cannot lead crew agents.
 
     It also warns when an agent that runs commands uses a model that has not passed the
     commands test of ``nexalware agentos models check``.
@@ -315,7 +316,7 @@ class ApprovalRequest:
 
     Attributes:
         id: The approval's id; also the action's id in the action log.
-        run_id: The run that asked: the agent's or a helper's.
+        run_id: The run that asked: the agent's or a crew agent's.
         tool: The tool to be called.
         arguments: The exact arguments that will run if approved.
         summary: The call in plain words, e.g. ``send_money(to="Ada", amount=120)``.
@@ -390,7 +391,7 @@ class Notice:
             when a built-in tool made, changed, moved or deleted a file or folder (``message``
             says which, e.g. "Edited ~/app/main.py"); ``command_ran`` when it started a command
             (``message`` is the command).
-        run_id: The run it is about: the agent's or a helper's.
+        run_id: The run it is about: the agent's or a crew agent's.
         tool: The tool that was running.
         path: ``file_changed``: the file or folder, from the folder the agent started in when it
             is inside it, else with the home folder as ``~``.
@@ -450,7 +451,7 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
 
     It says what the agent wants to do and the exact call, and offers yes once, yes for the rest
     of the task, yes always (typed in full, as it lasts beyond this task), no, and no for the rest
-    of the task. Pressing Enter, or having no terminal, is no. Questions from helpers working at
+    of the task. Pressing Enter, or having no terminal, is no. Questions from crew agents working at
     the same time are asked one after another.
 
     Args:
@@ -475,20 +476,37 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
             )
         )
     choices += [("n", "no"), ("x", f"no, and to every {request.tool} call in this task")]
-    wants = request.asks or f"use {request.tool}"
-    lines = [f"\nThe agent wants to {wants}:", f"  {request.summary}"]
-    if request.repeat:
-        lines.append("  It already did exactly this in this run; yes does it again.")
-    if request.amount is not None:
-        lines.append(f"  Amount: {request.amount:g}")
-    lines += [f"  {key}  {words}" for key, words in choices]
-    keys = "/".join(key for key, _ in choices)
+    style = _ask.Style(sys.stdout)
+    interactive = style.on or (hasattr(sys.stdout, "isatty") and sys.stdout.isatty())
+
+    def build(style: _ask.Style, full: bool) -> tuple[str, bool]:
+        """Lay out the question, with long values cut short or in full."""
+        return _ask.question(
+            tool=request.tool,
+            wants=request.asks or f"use {request.tool}",
+            arguments=request.arguments,
+            effects=request.effects,
+            repeat=request.repeat,
+            amount=request.amount,
+            choices=choices,
+            style=style,
+            full=full,
+        )
+
+    text, cut = build(style, False)
+    keys = "/".join(key for key, _ in choices) + ("/v" if cut else "")
     with _terminal_lock:
-        print("\n".join(lines), flush=True)
-        try:
-            answer = input(f"Your answer [{keys}, Enter = no]: ").strip().lower()
-        except EOFError:
-            answer = ""
+        print(text, flush=True)
+        while True:
+            try:
+                answer = input(f"Your answer [{keys}, Enter = no]: ").strip().lower()
+            except EOFError:
+                answer = ""
+            if answer != "v" or not cut:
+                break
+            _ask.show_in_full(build(_ask.Style(), True)[0], interactive)
+            if interactive:
+                print(text, flush=True)
     if answer in ("y", "yes"):
         return Approval(True, approver="terminal", confirm_repeat=request.repeat)
     if answer == "a" and request.can_approve_for_run:
@@ -499,8 +517,23 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
 
 
 @dataclass(frozen=True, slots=True)
-class HelperSummary:
-    """One helper the agent brought in for part of a big task.
+class _Screen:
+    """What the conversation screen changes for each of its runs.
+
+    Fields:
+        memory: Keep the conversation's messages in the engine's memory store.
+        approver: Asks the person, with the screen's spinner out of the way.
+        notifier: Tells the person, with the screen's spinner out of the way.
+    """
+
+    memory: bool
+    approver: Approver | None
+    notifier: Notifier | None
+
+
+@dataclass(frozen=True, slots=True)
+class CrewAgentSummary:
+    """One crew agent the agent brought in for part of a big task.
 
     Attributes:
         task: The part it worked on, in a few words.
@@ -535,7 +568,7 @@ class AgentReply:
         incomplete: A limit was reached; the text says what is missing.
         run_id: The engine's id for this run, as written in its logs.
         model: The model that started the run.
-        helpers: Each helper the agent brought in, in the order it started them.
+        crew_agents: Each crew agent the agent brought in, in the order it started them.
     """
 
     text: str
@@ -547,7 +580,7 @@ class AgentReply:
     incomplete: bool
     run_id: str
     model: str
-    helpers: tuple[HelperSummary, ...] = ()
+    crew_agents: tuple[CrewAgentSummary, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -561,10 +594,10 @@ class AgentEvent:
         progress: What happened, for ``progress``: ``tool_started``, ``tool_finished``,
             ``message_received``, ``message_refused``, ``system_asking`` (the operating system
             may be asking the person something in its own window; show ``message``),
-            ``file_changed``, ``command_ran`` or a ``helper_...`` kind.
+            ``file_changed``, ``command_ran`` or a ``crew_agent_...`` kind.
         message: Plain words fit for the end user, for ``progress``.
-        task: A helper's part in a few words, e.g. ``"Nigeria"``, for helper progress.
-        run_id: The run it is about, for ``progress``: the agent's or a helper's.
+        task: A crew agent's part in a few words, e.g. ``"Nigeria"``, for crew agent progress.
+        run_id: The run it is about, for ``progress``: the agent's or a crew agent's.
         tool: The tool's name, for ``tool_call`` and tool progress.
         agent: The agent that asked, for ``tool_call`` and ``approval``.
         arguments: The tool's arguments, for ``tool_call`` and ``approval``.
@@ -607,7 +640,7 @@ class Agent:
 
     Args:
         model: A model or tier; by default ``nexalware/agent``, models that are good at
-            using tools and splitting big tasks among helpers.
+            using tools and splitting big tasks among crew agents.
         instructions: How the agent should behave, e.g. its role and tone.
         tools: Functions it may call, plain or made with :func:`tool`, other agents from
             :meth:`as_tool`, built-in tools from :mod:`nexalware_agentos.toolbox`, such as
@@ -616,8 +649,9 @@ class Agent:
         start_in_folder: The folder the agent starts in, and MCP programs run in; the folder
             your program runs in by default. It must exist.
         name: Names the agent in logs and usage records.
-        helpers: How many helpers the agent may run at once for big tasks, at most 16;
+        crew_agents: How many crew agents the agent may run at once for big tasks, at most 16;
             0 turns them off and hides the advice about models that cannot lead them.
+            ``helpers`` is its old name and still works, with a warning.
         max_steps: Model calls per message; the engine's default is 8.
         timeout: Seconds for the whole run; the engine's default is 120.
         max_cost_usd: Stop the run before it costs more; models without a price are skipped.
@@ -639,6 +673,8 @@ class Agent:
             own to reach the person where they are, e.g. a web page or chat app, or ``None``
             to say nothing.
         stream: Show the answer live in the terminal during ``run()``; off by default.
+        title: The name at the top of the conversation screen that ``run()`` opens when it is
+            given no message; "Nexalware AgentOS" by default.
         engine: A specific engine; the local one by default.
 
     Raises:
@@ -653,7 +689,7 @@ class Agent:
         tools: Sequence[Callable[..., Any] | Tool | AgentTool | BuiltinTool | MCP | Driver] = (),
         start_in_folder: str | os.PathLike[str] | None = None,
         name: str = "agent",
-        helpers: int = 4,
+        crew_agents: int = 4,
         max_steps: int | None = None,
         timeout: float | None = None,
         max_cost_usd: float | None = None,
@@ -663,12 +699,21 @@ class Agent:
         notifier: Notifier | None = tell_in_terminal,
         ask_to_sign_in: SignInAsker = open_in_browser,
         stream: bool = False,
+        title: str = "Nexalware AgentOS",
         engine: Engine | None = None,
+        helpers: int | None = None,
     ) -> None:
+        if helpers is not None:
+            warnings.warn(
+                "Agent(helpers=...) is now Agent(crew_agents=...); the old name will be removed",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            crew_agents = helpers
         if not _NAME.match(name):
             raise ValueError("name must be 1-64 letters, digits, - or _")
-        if not 0 <= helpers <= _MAX_HELPERS:
-            raise ValueError(f"helpers must be between 0 and {_MAX_HELPERS}")
+        if not 0 <= crew_agents <= _MAX_CREW_AGENTS:
+            raise ValueError(f"crew_agents must be between 0 and {_MAX_CREW_AGENTS}")
         if approval_timeout is not None and not 1 <= approval_timeout <= _MAX_APPROVAL_TIMEOUT:
             raise ValueError(
                 f"approval_timeout must be between 1 and {_MAX_APPROVAL_TIMEOUT} seconds"
@@ -678,7 +723,7 @@ class Agent:
         self.ask_to_sign_in = ask_to_sign_in
         self.approval_timeout = approval_timeout
         self.name = name
-        self.helpers = helpers
+        self.crew_agents = crew_agents
         self.memory = memory
         self._advised = False
         self.model = model
@@ -687,6 +732,7 @@ class Agent:
         self.timeout = timeout
         self.max_cost_usd = max_cost_usd
         self.stream_to_terminal = stream
+        self.title = title
         self._engine = engine
         self.tools: dict[str, Tool] = {}
         self.agents: dict[str, AgentTool] = {}
@@ -788,20 +834,57 @@ class Agent:
             if t.approval
         ]
 
+    @overload
     def run(
         self,
         message: str | Message,
         *,
+        keep_talking: Literal[False] = False,
         images: Sequence[ImageInput] = (),
         labels: Labels | None = None,
         thread: str | None = None,
         user_secrets: Mapping[str, str] | None = None,
         on_text: Callable[[str], object] | None = None,
-    ) -> AgentReply:
-        """Run the agent on one message and wait for its answer.
+    ) -> AgentReply: ...
+
+    @overload
+    def run(
+        self,
+        message: str | Message | None = None,
+        *,
+        keep_talking: bool = False,
+        images: Sequence[ImageInput] = (),
+        labels: Labels | None = None,
+        thread: str | None = None,
+        user_secrets: Mapping[str, str] | None = None,
+        on_text: Callable[[str], object] | None = None,
+    ) -> AgentReply | None: ...
+
+    def run(
+        self,
+        message: str | Message | None = None,
+        *,
+        keep_talking: bool = False,
+        images: Sequence[ImageInput] = (),
+        labels: Labels | None = None,
+        thread: str | None = None,
+        user_secrets: Mapping[str, str] | None = None,
+        on_text: Callable[[str], object] | None = None,
+    ) -> AgentReply | None:
+        """Run the agent on one message and wait for its answer, or talk with it in the terminal.
+
+        Give it a message for one task: it does the task, returns the answer and ends. This is
+        what programs, web and mobile backends, bots and scheduled jobs use.
+
+        Give it no message, or ``keep_talking=True``, to talk with the agent in the terminal:
+        a person types, the agent answers, and it goes on until they type ``/exit``. Each
+        message is remembered for the rest of the conversation. If the agent has no approver,
+        its questions are asked in the terminal with :func:`ask_in_terminal`. This needs a
+        person at a terminal; elsewhere it raises an error instead of waiting for typing.
 
         Args:
-            message: What the user asked.
+            message: What the user asked; leave it out to start a conversation.
+            keep_talking: After the answer to ``message``, keep the conversation going.
             images: Images sent with the message.
             labels: Who and what the run is for, e.g. ``Labels(user=..., thread=...)``.
             thread: The conversation's id, short for ``labels=Labels(thread=...)``; with
@@ -811,9 +894,29 @@ class Agent:
                 They are kept only in memory, for this run.
             on_text: Called with the agent's words as they are written, e.g. to send them on.
 
+        Returns:
+            The answer; in a conversation, the last answer, or None if nothing was asked.
+
         Raises:
-            NexalwareError: The run failed; ``code`` says why, e.g. ``limit_exceeded``.
+            NexalwareError: The run failed; ``code`` says why, e.g. ``limit_exceeded``. In a
+                conversation, failures are shown to the person and the conversation goes on.
+            RuntimeError: A conversation was asked for where no person is at a terminal.
+
+        Example:
+            >>> agent.run("Summarise today's sales")
+            >>> agent.run()
         """
+        if message is None or keep_talking:
+            from nexalware_agentos import _chat
+
+            return _chat.talk(
+                self,
+                message,
+                images=images,
+                labels=labels,
+                thread=thread,
+                user_secrets=user_secrets,
+            )
         with self.stream(
             message, images=images, labels=labels, thread=thread, user_secrets=user_secrets
         ) as run:
@@ -922,13 +1025,25 @@ class Agent:
         want_events: bool,
         loop: asyncio.AbstractEventLoop | None,
         user_secrets: Mapping[str, str] | None = None,
+        screen: _Screen | None = None,
     ) -> AgentRun[Any]:
-        """Open the run's stream and send its start."""
+        """Open the run's stream and send its start.
+
+        Args:
+            message: What the user asked.
+            images: Images sent with the message.
+            labels: Who and what the run is for.
+            want_events: Yield events instead of text.
+            loop: The caller's event loop, for ``async`` runs.
+            user_secrets: The user's own keys for MCP servers.
+            screen: The conversation screen's memory, approver and notifier, which replace the
+                agent's own for this run.
+        """
         user = message if isinstance(message, Message) else Message("user", message, images)
         if user.role != "user":
             raise ValueError("the message must come from the user")
         start = pb.StartRun(
-            agent=self._spec(),
+            agent=self._spec(screen.memory if screen is not None else None),
             input=_message(user),
             folder=self.start_in_folder or os.getcwd(),
             user_secrets=dict(user_secrets or {}),
@@ -939,7 +1054,8 @@ class Agent:
         outbox.put(pb.AgentClientMessage(start=start))
         engine = self._engine or default_engine()
         asking = self._asking()
-        if asking and self.approver is None and not self._warned_approver:
+        approver = screen.approver if screen is not None else self.approver
+        if asking and approver is None and not self._warned_approver:
             self._warned_approver = True
             warnings.warn(
                 f"{', '.join(asking)} need approval but this agent has no approver, so their calls"
@@ -952,7 +1068,7 @@ class Agent:
             wait = self.approval_timeout or _DEFAULT_APPROVAL_TIMEOUT
             timeout += _MAX_APPROVALS * wait
         call = engine.bidi("RunAgent", _outgoing(outbox), pb.AgentEvent, timeout)
-        return AgentRun(self, call, outbox, want_events, labels or Labels(), loop)
+        return AgentRun(self, call, outbox, want_events, labels or Labels(), loop, screen)
 
     def forget(self, thread: str) -> int:
         """Delete everything this agent remembers of a conversation, e.g. when a user asks.
@@ -977,14 +1093,14 @@ class Agent:
             self._advised = True
             warnings.warn(advice, AgentAdvice, stacklevel=2)
 
-    def _spec(self) -> pb.AgentSpec:
-        """Describe the agent for the engine."""
+    def _spec(self, memory: bool | None = None) -> pb.AgentSpec:
+        """Describe the agent for the engine; memory, when given, replaces the agent's own."""
         spec = pb.AgentSpec(
             name=self.name,
             model=self.model or "",
             instructions=self.instructions,
-            helpers=self.helpers,
-            memory=self.memory,
+            crew_agents=self.crew_agents,
+            memory=self.memory if memory is None else memory,
         )
         limits = pb.AgentLimits()
         if self.max_steps is not None:
@@ -1047,8 +1163,11 @@ class AgentRun(Generic[T]):
         want_events: bool,
         labels: Labels,
         loop: asyncio.AbstractEventLoop | None,
+        screen: _Screen | None = None,
     ) -> None:
         self._agent = agent
+        self._approver = screen.approver if screen is not None else agent.approver
+        self._notifier = screen.notifier if screen is not None else agent.notifier
         self._call = call
         self._outbox = outbox
         self._events = events(call)
@@ -1140,7 +1259,7 @@ class AgentRun(Generic[T]):
             return event.text.text
         if kind == "progress":
             p = event.progress
-            telling = self._agent.notifier is not None and not self._finished.is_set()
+            telling = self._notifier is not None and not self._finished.is_set()
             if p.kind in _NOTICES and telling:
                 notice = Notice(
                     p.message,
@@ -1238,7 +1357,7 @@ class AgentRun(Generic[T]):
 
     def _decide(self, request: ApprovalRequest) -> None:
         """Ask the approver and send its answer; no approver, or one that fails, means no."""
-        approver = self._agent.approver
+        approver = self._approver
         if approver is None:
             decision = Approval(False, "this program has no approver for this tool", approver="sdk")
         else:
@@ -1308,7 +1427,7 @@ class AgentRun(Generic[T]):
 
     def _notify(self, notice: Notice) -> None:
         """Pass a notice to the agent's notifier; a failing notifier is logged, never fatal."""
-        notifier = self._agent.notifier
+        notifier = self._notifier
         if notifier is None:
             return
         try:
@@ -1498,19 +1617,19 @@ def _reply(done: pb.RunCompleted, model: str) -> AgentReply:
         incomplete=done.incomplete,
         run_id=done.run_id,
         model=model,
-        helpers=tuple(_helper(h) for h in done.helpers),
+        crew_agents=tuple(_crew_agent(h) for h in done.crew_agents),
     )
 
 
-_OUTCOMES: dict[pb.HelperOutcome, Literal["completed", "failed", "cancelled"]] = {
-    pb.HELPER_OUTCOME_COMPLETED: "completed",
-    pb.HELPER_OUTCOME_FAILED: "failed",
+_OUTCOMES: dict[pb.CrewAgentOutcome, Literal["completed", "failed", "cancelled"]] = {
+    pb.CREW_AGENT_OUTCOME_COMPLETED: "completed",
+    pb.CREW_AGENT_OUTCOME_FAILED: "failed",
 }
 
 
-def _helper(h: pb.HelperSummary) -> HelperSummary:
-    """Convert one helper's summary."""
-    return HelperSummary(
+def _crew_agent(h: pb.CrewAgentSummary) -> CrewAgentSummary:
+    """Convert one crew agent's summary."""
+    return CrewAgentSummary(
         task=h.task,
         outcome=_OUTCOMES.get(h.outcome, "cancelled"),
         model=h.model,

@@ -22,6 +22,7 @@ dependencies = [
     "grpcio>=1.86,<2",
     "protobuf>=7.36.2,<8",
     "googleapis-common-protos>=1.70,<2",
+    "rich>=13.7,<15",
 ]
 
 [project.optional-dependencies]
