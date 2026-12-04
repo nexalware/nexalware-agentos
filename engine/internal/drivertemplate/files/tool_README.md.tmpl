@@ -1,0 +1,43 @@
+# {{.Name}}
+
+A tool driver for [Nexalware AgentOS](https://github.com/nexalware/agentos). It gives agents one tool, `time_in`, which tells the date and time in a time zone. Replace it with your own tools in `main.go`. A tool driver works from every SDK: Python, TypeScript and Go agents all use the same tools.
+
+## Build and check
+
+```bash
+go mod tidy                                       # downloads the driver kit
+go build -o {{.Name}} .                           # on Windows: go build -o {{.Name}}.exe .
+nexalware agentos driver test -kind tool -- ./{{.Name}}
+```
+
+`driver test` starts the driver the way the engine does and checks the handshake, health, its tools and shutdown. It calls only tools that change and touch nothing.
+
+## Use it
+
+**Step 1.** Add it to `nexalware.toml`:
+
+```toml
+[drivers.{{.Name}}]
+kind = "tool"
+command = ["./{{.Name}}"]                         # relative to nexalware.toml
+secrets = []                                      # e.g. ["WEATHER_API_KEY"]; the only variables it receives
+```
+
+**Step 2.** Give its tools to an agent:
+
+```python
+from nexalware_agentos import Agent, Driver
+
+agent = Agent(tools=[Driver("{{.Name}}")])
+print(agent.run("What time is it in Lagos?").text)
+```
+
+The model sees each tool as `{{.Name}}__<tool>`. Choose tools with `Driver("{{.Name}}", use_only_these_tools=[...])` or `never_use_these_tools=[...]`, and make some ask first with `ask_before_using=[...]`.
+
+## Notes
+
+- **What a tool touches:** set `Touches` (`driverkit.TouchesNetwork`, `TouchesMessages`, `TouchesMoney` and so on) and `Changes`. The computer's owner decides in `nexalware.toml` what asks first and what is never allowed, and the engine writes every call of a tool that changes something to its action log. Set `AsksFirst` for a tool that must always ask.
+- **Each user:** `call.User` is the user the agent works for, when the app named one; keep each user's data apart. `call.CallID` is the same for every try of one call, so you can avoid doing it twice.
+- **Errors:** return `driverkit.Failed("...")` with a reason the model can act on. Any other error is shown to the model only as "the tool failed", so keys and internal details never reach it. Never put keys in a `Failed` reason.
+- **Secrets:** the driver receives only the variables listed in `secrets`, read from the environment or `.env`. Read them with `os.Getenv`.
+- **Trust:** the engine runs the driver with your permissions. Anyone who installs it must trust it, so keep its dependencies few and reviewed.

@@ -27,6 +27,7 @@ type Kind int32
 const (
 	Kind_KIND_UNSPECIFIED Kind = 0
 	Kind_KIND_MODEL       Kind = 1
+	Kind_KIND_TOOL        Kind = 2
 )
 
 // Enum value maps for Kind.
@@ -34,10 +35,12 @@ var (
 	Kind_name = map[int32]string{
 		0: "KIND_UNSPECIFIED",
 		1: "KIND_MODEL",
+		2: "KIND_TOOL",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_MODEL":       1,
+		"KIND_TOOL":        2,
 	}
 )
 
@@ -1544,6 +1547,325 @@ func (x *SynthesizeResponse) GetMediaType() string {
 	return ""
 }
 
+// ListToolsRequest asks for the driver's tools.
+type ListToolsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListToolsRequest) Reset() {
+	*x = ListToolsRequest{}
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListToolsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListToolsRequest) ProtoMessage() {}
+
+func (x *ListToolsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListToolsRequest.ProtoReflect.Descriptor instead.
+func (*ListToolsRequest) Descriptor() ([]byte, []int) {
+	return file_nexalware_agentos_driver_v1_driver_proto_rawDescGZIP(), []int{20}
+}
+
+// DriverTool is one tool of a tool driver.
+//
+// Fields:
+//
+//	name: 1-64 letters, digits, - or _; the model sees it as <driver>__<name>.
+//	description: What it does, for the model.
+//	parameters_json: The JSON Schema of its arguments, an object.
+//	touches: What it can touch, for the owner's rules: one of files, network, screen, clipboard,
+//	  commands, money, messages; empty for nothing.
+//	changes: It changes something, so each call is written to the action log.
+//	asks_first: It asks the person before every call.
+//	seconds_per_call: How long one call may take; 0 means the engine's usual limit, at most 900.
+type DriverTool struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description    string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	ParametersJson string                 `protobuf:"bytes,3,opt,name=parameters_json,json=parametersJson,proto3" json:"parameters_json,omitempty"`
+	Touches        string                 `protobuf:"bytes,4,opt,name=touches,proto3" json:"touches,omitempty"`
+	Changes        bool                   `protobuf:"varint,5,opt,name=changes,proto3" json:"changes,omitempty"`
+	AsksFirst      bool                   `protobuf:"varint,6,opt,name=asks_first,json=asksFirst,proto3" json:"asks_first,omitempty"`
+	SecondsPerCall float64                `protobuf:"fixed64,7,opt,name=seconds_per_call,json=secondsPerCall,proto3" json:"seconds_per_call,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *DriverTool) Reset() {
+	*x = DriverTool{}
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DriverTool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DriverTool) ProtoMessage() {}
+
+func (x *DriverTool) ProtoReflect() protoreflect.Message {
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DriverTool.ProtoReflect.Descriptor instead.
+func (*DriverTool) Descriptor() ([]byte, []int) {
+	return file_nexalware_agentos_driver_v1_driver_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *DriverTool) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DriverTool) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *DriverTool) GetParametersJson() string {
+	if x != nil {
+		return x.ParametersJson
+	}
+	return ""
+}
+
+func (x *DriverTool) GetTouches() string {
+	if x != nil {
+		return x.Touches
+	}
+	return ""
+}
+
+func (x *DriverTool) GetChanges() bool {
+	if x != nil {
+		return x.Changes
+	}
+	return false
+}
+
+func (x *DriverTool) GetAsksFirst() bool {
+	if x != nil {
+		return x.AsksFirst
+	}
+	return false
+}
+
+func (x *DriverTool) GetSecondsPerCall() float64 {
+	if x != nil {
+		return x.SecondsPerCall
+	}
+	return 0
+}
+
+// ListToolsResponse is the driver's tools.
+type ListToolsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tools         []*DriverTool          `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListToolsResponse) Reset() {
+	*x = ListToolsResponse{}
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListToolsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListToolsResponse) ProtoMessage() {}
+
+func (x *ListToolsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListToolsResponse.ProtoReflect.Descriptor instead.
+func (*ListToolsResponse) Descriptor() ([]byte, []int) {
+	return file_nexalware_agentos_driver_v1_driver_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ListToolsResponse) GetTools() []*DriverTool {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+// CallToolRequest is one call.
+//
+// Fields:
+//
+//	arguments_json: The arguments, checked against the tool's schema.
+//	user: The user the agent works for, when the app named one; drivers keep each user's data apart.
+//	call_id: The same for every try of one call, so a driver can avoid doing it twice.
+type CallToolRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
+	ArgumentsJson string                 `protobuf:"bytes,2,opt,name=arguments_json,json=argumentsJson,proto3" json:"arguments_json,omitempty"`
+	User          string                 `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
+	CallId        string                 `protobuf:"bytes,4,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallToolRequest) Reset() {
+	*x = CallToolRequest{}
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallToolRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallToolRequest) ProtoMessage() {}
+
+func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallToolRequest.ProtoReflect.Descriptor instead.
+func (*CallToolRequest) Descriptor() ([]byte, []int) {
+	return file_nexalware_agentos_driver_v1_driver_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *CallToolRequest) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+func (x *CallToolRequest) GetArgumentsJson() string {
+	if x != nil {
+		return x.ArgumentsJson
+	}
+	return ""
+}
+
+func (x *CallToolRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *CallToolRequest) GetCallId() string {
+	if x != nil {
+		return x.CallId
+	}
+	return ""
+}
+
+// CallToolResponse is a call's result.
+//
+// Fields:
+//
+//	text: The result for the model, as text or JSON.
+//	failed: The call did not work; text says why, in words the model can act on.
+type CallToolResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Failed        bool                   `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallToolResponse) Reset() {
+	*x = CallToolResponse{}
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallToolResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallToolResponse) ProtoMessage() {}
+
+func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nexalware_agentos_driver_v1_driver_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallToolResponse.ProtoReflect.Descriptor instead.
+func (*CallToolResponse) Descriptor() ([]byte, []int) {
+	return file_nexalware_agentos_driver_v1_driver_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *CallToolResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *CallToolResponse) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
 var File_nexalware_agentos_driver_v1_driver_proto protoreflect.FileDescriptor
 
 const file_nexalware_agentos_driver_v1_driver_proto_rawDesc = "" +
@@ -1638,11 +1960,33 @@ const file_nexalware_agentos_driver_v1_driver_proto_rawDesc = "" +
 	"\x12SynthesizeResponse\x12\x14\n" +
 	"\x05audio\x18\x01 \x01(\fR\x05audio\x12\x1d\n" +
 	"\n" +
-	"media_type\x18\x02 \x01(\tR\tmediaType*,\n" +
+	"media_type\x18\x02 \x01(\tR\tmediaType\"\x12\n" +
+	"\x10ListToolsRequest\"\xe8\x01\n" +
+	"\n" +
+	"DriverTool\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12'\n" +
+	"\x0fparameters_json\x18\x03 \x01(\tR\x0eparametersJson\x12\x18\n" +
+	"\atouches\x18\x04 \x01(\tR\atouches\x12\x18\n" +
+	"\achanges\x18\x05 \x01(\bR\achanges\x12\x1d\n" +
+	"\n" +
+	"asks_first\x18\x06 \x01(\bR\tasksFirst\x12(\n" +
+	"\x10seconds_per_call\x18\a \x01(\x01R\x0esecondsPerCall\"R\n" +
+	"\x11ListToolsResponse\x12=\n" +
+	"\x05tools\x18\x01 \x03(\v2'.nexalware.agentos.driver.v1.DriverToolR\x05tools\"y\n" +
+	"\x0fCallToolRequest\x12\x12\n" +
+	"\x04tool\x18\x01 \x01(\tR\x04tool\x12%\n" +
+	"\x0earguments_json\x18\x02 \x01(\tR\rargumentsJson\x12\x12\n" +
+	"\x04user\x18\x03 \x01(\tR\x04user\x12\x17\n" +
+	"\acall_id\x18\x04 \x01(\tR\x06callId\">\n" +
+	"\x10CallToolResponse\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x16\n" +
+	"\x06failed\x18\x02 \x01(\bR\x06failed*;\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
-	"KIND_MODEL\x10\x01*R\n" +
+	"KIND_MODEL\x10\x01\x12\r\n" +
+	"\tKIND_TOOL\x10\x02*R\n" +
 	"\x04Tier\x12\x14\n" +
 	"\x10TIER_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rTIER_FRONTIER\x10\x01\x12\x11\n" +
@@ -1670,7 +2014,10 @@ const file_nexalware_agentos_driver_v1_driver_proto_rawDesc = "" +
 	"\n" +
 	"Transcribe\x12..nexalware.agentos.driver.v1.TranscribeRequest\x1a/.nexalware.agentos.driver.v1.TranscribeResponse\x12m\n" +
 	"\n" +
-	"Synthesize\x12..nexalware.agentos.driver.v1.SynthesizeRequest\x1a/.nexalware.agentos.driver.v1.SynthesizeResponseBNZLgithub.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1;driverv1b\x06proto3"
+	"Synthesize\x12..nexalware.agentos.driver.v1.SynthesizeRequest\x1a/.nexalware.agentos.driver.v1.SynthesizeResponse2\xe8\x01\n" +
+	"\x11ToolDriverService\x12j\n" +
+	"\tListTools\x12-.nexalware.agentos.driver.v1.ListToolsRequest\x1a..nexalware.agentos.driver.v1.ListToolsResponse\x12g\n" +
+	"\bCallTool\x12,.nexalware.agentos.driver.v1.CallToolRequest\x1a-.nexalware.agentos.driver.v1.CallToolResponseBNZLgithub.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1;driverv1b\x06proto3"
 
 var (
 	file_nexalware_agentos_driver_v1_driver_proto_rawDescOnce sync.Once
@@ -1685,7 +2032,7 @@ func file_nexalware_agentos_driver_v1_driver_proto_rawDescGZIP() []byte {
 }
 
 var file_nexalware_agentos_driver_v1_driver_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_nexalware_agentos_driver_v1_driver_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_nexalware_agentos_driver_v1_driver_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_nexalware_agentos_driver_v1_driver_proto_goTypes = []any{
 	(Kind)(0),                      // 0: nexalware.agentos.driver.v1.Kind
 	(Tier)(0),                      // 1: nexalware.agentos.driver.v1.Tier
@@ -1711,6 +2058,11 @@ var file_nexalware_agentos_driver_v1_driver_proto_goTypes = []any{
 	(*TranscribeResponse)(nil),     // 21: nexalware.agentos.driver.v1.TranscribeResponse
 	(*SynthesizeRequest)(nil),      // 22: nexalware.agentos.driver.v1.SynthesizeRequest
 	(*SynthesizeResponse)(nil),     // 23: nexalware.agentos.driver.v1.SynthesizeResponse
+	(*ListToolsRequest)(nil),       // 24: nexalware.agentos.driver.v1.ListToolsRequest
+	(*DriverTool)(nil),             // 25: nexalware.agentos.driver.v1.DriverTool
+	(*ListToolsResponse)(nil),      // 26: nexalware.agentos.driver.v1.ListToolsResponse
+	(*CallToolRequest)(nil),        // 27: nexalware.agentos.driver.v1.CallToolRequest
+	(*CallToolResponse)(nil),       // 28: nexalware.agentos.driver.v1.CallToolResponse
 }
 var file_nexalware_agentos_driver_v1_driver_proto_depIdxs = []int32{
 	0,  // 0: nexalware.agentos.driver.v1.HandshakeResponse.kind:type_name -> nexalware.agentos.driver.v1.Kind
@@ -1726,25 +2078,30 @@ var file_nexalware_agentos_driver_v1_driver_proto_depIdxs = []int32{
 	16, // 10: nexalware.agentos.driver.v1.CompleteResponse.usage:type_name -> nexalware.agentos.driver.v1.Usage
 	15, // 11: nexalware.agentos.driver.v1.StreamCompleteRequest.request:type_name -> nexalware.agentos.driver.v1.CompleteRequest
 	17, // 12: nexalware.agentos.driver.v1.StreamCompleteResponse.done:type_name -> nexalware.agentos.driver.v1.CompleteResponse
-	4,  // 13: nexalware.agentos.driver.v1.DriverService.Handshake:input_type -> nexalware.agentos.driver.v1.HandshakeRequest
-	6,  // 14: nexalware.agentos.driver.v1.DriverService.Health:input_type -> nexalware.agentos.driver.v1.HealthRequest
-	8,  // 15: nexalware.agentos.driver.v1.ModelDriverService.Describe:input_type -> nexalware.agentos.driver.v1.DescribeRequest
-	15, // 16: nexalware.agentos.driver.v1.ModelDriverService.Complete:input_type -> nexalware.agentos.driver.v1.CompleteRequest
-	18, // 17: nexalware.agentos.driver.v1.ModelDriverService.StreamComplete:input_type -> nexalware.agentos.driver.v1.StreamCompleteRequest
-	20, // 18: nexalware.agentos.driver.v1.ModelDriverService.Transcribe:input_type -> nexalware.agentos.driver.v1.TranscribeRequest
-	22, // 19: nexalware.agentos.driver.v1.ModelDriverService.Synthesize:input_type -> nexalware.agentos.driver.v1.SynthesizeRequest
-	5,  // 20: nexalware.agentos.driver.v1.DriverService.Handshake:output_type -> nexalware.agentos.driver.v1.HandshakeResponse
-	7,  // 21: nexalware.agentos.driver.v1.DriverService.Health:output_type -> nexalware.agentos.driver.v1.HealthResponse
-	11, // 22: nexalware.agentos.driver.v1.ModelDriverService.Describe:output_type -> nexalware.agentos.driver.v1.DescribeResponse
-	17, // 23: nexalware.agentos.driver.v1.ModelDriverService.Complete:output_type -> nexalware.agentos.driver.v1.CompleteResponse
-	19, // 24: nexalware.agentos.driver.v1.ModelDriverService.StreamComplete:output_type -> nexalware.agentos.driver.v1.StreamCompleteResponse
-	21, // 25: nexalware.agentos.driver.v1.ModelDriverService.Transcribe:output_type -> nexalware.agentos.driver.v1.TranscribeResponse
-	23, // 26: nexalware.agentos.driver.v1.ModelDriverService.Synthesize:output_type -> nexalware.agentos.driver.v1.SynthesizeResponse
-	20, // [20:27] is the sub-list for method output_type
-	13, // [13:20] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	25, // 13: nexalware.agentos.driver.v1.ListToolsResponse.tools:type_name -> nexalware.agentos.driver.v1.DriverTool
+	4,  // 14: nexalware.agentos.driver.v1.DriverService.Handshake:input_type -> nexalware.agentos.driver.v1.HandshakeRequest
+	6,  // 15: nexalware.agentos.driver.v1.DriverService.Health:input_type -> nexalware.agentos.driver.v1.HealthRequest
+	8,  // 16: nexalware.agentos.driver.v1.ModelDriverService.Describe:input_type -> nexalware.agentos.driver.v1.DescribeRequest
+	15, // 17: nexalware.agentos.driver.v1.ModelDriverService.Complete:input_type -> nexalware.agentos.driver.v1.CompleteRequest
+	18, // 18: nexalware.agentos.driver.v1.ModelDriverService.StreamComplete:input_type -> nexalware.agentos.driver.v1.StreamCompleteRequest
+	20, // 19: nexalware.agentos.driver.v1.ModelDriverService.Transcribe:input_type -> nexalware.agentos.driver.v1.TranscribeRequest
+	22, // 20: nexalware.agentos.driver.v1.ModelDriverService.Synthesize:input_type -> nexalware.agentos.driver.v1.SynthesizeRequest
+	24, // 21: nexalware.agentos.driver.v1.ToolDriverService.ListTools:input_type -> nexalware.agentos.driver.v1.ListToolsRequest
+	27, // 22: nexalware.agentos.driver.v1.ToolDriverService.CallTool:input_type -> nexalware.agentos.driver.v1.CallToolRequest
+	5,  // 23: nexalware.agentos.driver.v1.DriverService.Handshake:output_type -> nexalware.agentos.driver.v1.HandshakeResponse
+	7,  // 24: nexalware.agentos.driver.v1.DriverService.Health:output_type -> nexalware.agentos.driver.v1.HealthResponse
+	11, // 25: nexalware.agentos.driver.v1.ModelDriverService.Describe:output_type -> nexalware.agentos.driver.v1.DescribeResponse
+	17, // 26: nexalware.agentos.driver.v1.ModelDriverService.Complete:output_type -> nexalware.agentos.driver.v1.CompleteResponse
+	19, // 27: nexalware.agentos.driver.v1.ModelDriverService.StreamComplete:output_type -> nexalware.agentos.driver.v1.StreamCompleteResponse
+	21, // 28: nexalware.agentos.driver.v1.ModelDriverService.Transcribe:output_type -> nexalware.agentos.driver.v1.TranscribeResponse
+	23, // 29: nexalware.agentos.driver.v1.ModelDriverService.Synthesize:output_type -> nexalware.agentos.driver.v1.SynthesizeResponse
+	26, // 30: nexalware.agentos.driver.v1.ToolDriverService.ListTools:output_type -> nexalware.agentos.driver.v1.ListToolsResponse
+	28, // 31: nexalware.agentos.driver.v1.ToolDriverService.CallTool:output_type -> nexalware.agentos.driver.v1.CallToolResponse
+	23, // [23:32] is the sub-list for method output_type
+	14, // [14:23] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_nexalware_agentos_driver_v1_driver_proto_init() }
@@ -1768,9 +2125,9 @@ func file_nexalware_agentos_driver_v1_driver_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexalware_agentos_driver_v1_driver_proto_rawDesc), len(file_nexalware_agentos_driver_v1_driver_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   20,
+			NumMessages:   25,
 			NumExtensions: 0,
-			NumServices:   2,
+			NumServices:   3,
 		},
 		GoTypes:           file_nexalware_agentos_driver_v1_driver_proto_goTypes,
 		DependencyIndexes: file_nexalware_agentos_driver_v1_driver_proto_depIdxs,

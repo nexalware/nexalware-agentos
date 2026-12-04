@@ -51,6 +51,7 @@ func tryAgent(args []string) error {
 		Agent:  agent,
 		Input:  &agentosv1.Message{Role: agentosv1.Role_ROLE_USER, Content: []*agentosv1.ContentPart{{Part: &agentosv1.ContentPart_Text{Text: flags.Arg(0)}}}},
 		Labels: &agentosv1.CallLabels{Thread: *thread, Agent: *name},
+		Folder: here(),
 	}
 
 	client, ctx, closeConn, err := connect(engineAddress())
@@ -186,4 +187,13 @@ func plural(n int, word string) string {
 		return "1 " + word
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// here is the folder the command runs in, where an agent starts; empty when it cannot be told.
+func here() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return wd
 }

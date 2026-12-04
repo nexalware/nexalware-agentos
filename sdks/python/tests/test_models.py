@@ -158,6 +158,6 @@ def test_status_reports_providers_and_modules(engine: Engine) -> None:
 
     assert "fake" in report.providers
     assert report.pid > 0
-    assert [m.name for m in report.modules] == ["models", "memory", "actions", "agents"]
+    assert [m.name for m in report.modules] == ["models", "memory", "actions", "tools", "agents"]
     assert report.modules[0].state == "ready"
-    assert report.drivers == ()
+    assert all(d.name == "weather" and d.kind == "tool" for d in report.drivers)

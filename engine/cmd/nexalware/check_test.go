@@ -14,7 +14,7 @@ import (
 	"github.com/nexalware/agentos/engine/internal/termui"
 )
 
-// fakeProviders serves Groq's model list and an Ollama with qwen3:8b, which uses tools well.
+// fakeProviders serves Groq's model list and an Ollama with qwen3:8b, which uses tools and commands well.
 func fakeProviders(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -32,12 +32,21 @@ func fakeProviders(t *testing.T) *httptest.Server {
 			Messages []struct {
 				Role string `json:"role"`
 			} `json:"messages"`
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		name, arguments, answer := "weather", `{"city":"Lagos"}`, "It is 31C."
+		if len(body.Tools) > 0 && body.Tools[0].Function.Name == "run_command" {
+			name, arguments, answer = "run_command", `{"command":"python3 --version"}`, "Python 3.12.4 is installed."
+		}
 		message := map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{{"id": "c1", "type": "function",
-			"function": map[string]string{"name": "weather", "arguments": `{"city":"Lagos"}`}}}}
+			"function": map[string]string{"name": name, "arguments": arguments}}}}
 		if body.Messages[len(body.Messages)-1].Role == "tool" {
-			message = map[string]any{"role": "assistant", "content": "It is 31C."}
+			message = map[string]any{"role": "assistant", "content": answer}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "x", "model": "qwen3:8b",
 			"choices": []map[string]any{{"message": message, "finish_reason": "stop"}},
@@ -76,7 +85,7 @@ func TestCheckAddsLocalModelsAndStopsUsingRemovedOnes(t *testing.T) {
 		"Heard back from 2 of 2 providers",
 		"Groq no longer offers groq/qwen/qwen3.8-27b",
 		"ollama/gemma3:4b is on our list but not downloaded",
-		"ollama/qwen3:8b passed",
+		"ollama/qwen3:8b passed both",
 		"Saved.",
 	} {
 		if !strings.Contains(text, want) {
@@ -93,7 +102,7 @@ func TestCheckAddsLocalModelsAndStopsUsingRemovedOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	qwen, ok := catalog.Lookup("ollama/qwen3:8b")
-	if !ok || qwen.Tier != models.TierSmall || !qwen.Has(models.FeatureTools) || qwen.ContextWindow != 40960 || qwen.Price == nil {
+	if !ok || qwen.Tier != models.TierSmall || !qwen.Has(models.FeatureTools) || !qwen.Has(models.FeatureCommands) || qwen.ContextWindow != 40960 || qwen.Price == nil {
 		t.Errorf("qwen = %+v, listed %v", qwen, ok)
 	}
 	if _, ok := catalog.Lookup("groq/qwen/qwen3.8-27b"); ok {

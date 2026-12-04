@@ -25,6 +25,7 @@ message HandshakeRequest {
 enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_MODEL = 1;
+  KIND_TOOL = 2;
 }
 
 // HandshakeResponse identifies the driver.
@@ -240,4 +241,65 @@ message SynthesizeRequest {
 message SynthesizeResponse {
   bytes audio = 1;
   string media_type = 2;
+}
+
+// ToolDriverService is served by tool drivers: tools written in any language that agents use.
+service ToolDriverService {
+  // ListTools lists the driver's tools.
+  rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
+
+  // CallTool runs one tool with arguments the engine checked against its schema.
+  rpc CallTool(CallToolRequest) returns (CallToolResponse);
+}
+
+// ListToolsRequest asks for the driver's tools.
+message ListToolsRequest {}
+
+// DriverTool is one tool of a tool driver.
+//
+// Fields:
+//   name: 1-64 letters, digits, - or _; the model sees it as <driver>__<name>.
+//   description: What it does, for the model.
+//   parameters_json: The JSON Schema of its arguments, an object.
+//   touches: What it can touch, for the owner's rules: one of files, network, screen, clipboard,
+//     commands, money, messages; empty for nothing.
+//   changes: It changes something, so each call is written to the action log.
+//   asks_first: It asks the person before every call.
+//   seconds_per_call: How long one call may take; 0 means the engine's usual limit, at most 900.
+message DriverTool {
+  string name = 1;
+  string description = 2;
+  string parameters_json = 3;
+  string touches = 4;
+  bool changes = 5;
+  bool asks_first = 6;
+  double seconds_per_call = 7;
+}
+
+// ListToolsResponse is the driver's tools.
+message ListToolsResponse {
+  repeated DriverTool tools = 1;
+}
+
+// CallToolRequest is one call.
+//
+// Fields:
+//   arguments_json: The arguments, checked against the tool's schema.
+//   user: The user the agent works for, when the app named one; drivers keep each user's data apart.
+//   call_id: The same for every try of one call, so a driver can avoid doing it twice.
+message CallToolRequest {
+  string tool = 1;
+  string arguments_json = 2;
+  string user = 3;
+  string call_id = 4;
+}
+
+// CallToolResponse is a call's result.
+//
+// Fields:
+//   text: The result for the model, as text or JSON.
+//   failed: The call did not work; text says why, in words the model can act on.
+message CallToolResponse {
+  string text = 1;
+  bool failed = 2;
 }

@@ -87,6 +87,16 @@ func (m *Module) DriverKinds() []string {
 	return []string{driverhost.KindModel}
 }
 
+// Renamed lists the [models] settings that got plainer names.
+func (m *Module) Renamed() map[string]string {
+	return map[string]string{
+		"stream_max_seconds":        "longest_reply_seconds",
+		"circuit_failure_threshold": "skip_provider_after_failures",
+		"circuit_open_seconds":      "skip_provider_for_seconds",
+		"ollama_auto_pull":          "download_missing_ollama_models",
+	}
+}
+
 // Settings returns an empty [models] section to decode into.
 func (m *Module) Settings() any {
 	return &Settings{}

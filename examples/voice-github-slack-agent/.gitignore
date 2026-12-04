@@ -1,0 +1,5 @@
+.env
+models/
+.nexalware/
+venv/
+assistant.log

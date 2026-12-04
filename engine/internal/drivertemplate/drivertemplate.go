@@ -1,4 +1,4 @@
-// Package drivertemplate creates a working model driver project for `nexalware agentos driver new`.
+// Package drivertemplate creates a working driver project for `nexalware agentos driver new`.
 package drivertemplate
 
 import (
@@ -21,12 +21,10 @@ var (
 	modulePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~/-]{0,199}$`)
 )
 
-// outputs maps each template to the file it becomes.
-var outputs = map[string]string{
-	"main.go.tmpl":   "main.go",
-	"go.mod.tmpl":    "go.mod",
-	"README.md.tmpl": "README.md",
-	"gitignore.tmpl": ".gitignore",
+// outputs maps each kind's templates to the files they become.
+var outputs = map[string]map[string]string{
+	"model": {"main.go.tmpl": "main.go", "go.mod.tmpl": "go.mod", "README.md.tmpl": "README.md", "gitignore.tmpl": ".gitignore"},
+	"tool":  {"tool_main.go.tmpl": "main.go", "go.mod.tmpl": "go.mod", "tool_README.md.tmpl": "README.md", "gitignore.tmpl": ".gitignore"},
 }
 
 // Options describe the project to create.
@@ -34,7 +32,7 @@ var outputs = map[string]string{
 // Fields:
 //
 //	Name: The driver's name, also its nexalware.toml name and directory.
-//	Kind: What it provides; only "model" for now.
+//	Kind: What it provides: "model" or "tool".
 //	Dir: Where to create the project; it must not exist yet.
 //	Module: The Go module path; empty uses example.com/<name>.
 //	GoVersion: The go line of go.mod.
@@ -55,8 +53,8 @@ func Generate(opts Options) error {
 	switch {
 	case !namePattern.MatchString(opts.Name):
 		return errors.New("a driver name must be 1-32 lowercase letters, digits or -, starting with a letter or digit")
-	case opts.Kind != "model":
-		return fmt.Errorf("kind %q is not available yet; use -kind model", opts.Kind)
+	case outputs[opts.Kind] == nil:
+		return fmt.Errorf("kind %q is not a driver kind; use -kind model or -kind tool", opts.Kind)
 	}
 	if opts.Module == "" {
 		opts.Module = "example.com/" + opts.Name
@@ -70,7 +68,7 @@ func Generate(opts Options) error {
 	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
 		return err
 	}
-	for name, out := range outputs {
+	for name, out := range outputs[opts.Kind] {
 		tmpl, err := template.ParseFS(files, "files/"+name)
 		if err != nil {
 			return err

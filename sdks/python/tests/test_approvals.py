@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import queue
 import threading
@@ -19,10 +20,13 @@ from nexalware_agentos import (
     Engine,
     Labels,
     NexalwareError,
+    Notice,
     Tool,
     ToolContext,
     ToolDefinitionError,
     actions,
+    ask_in_terminal,
+    tell_in_terminal,
     tool,
 )
 from nexalware_agentos._proto import engine_pb2 as pb
@@ -134,7 +138,7 @@ def test_no_approver_means_no(engine: Engine) -> None:
     agent = Agent(MODEL, tools=[money(bank)], engine=engine)
     reply = agent.run(calls(("send_money", {"to": "Ada", "amount": 5})))
     assert bank.sent == []
-    assert "rejected" in reply.text
+    assert "declined" in reply.text
     found = actions.list(run_id=reply.run_id, engine=engine)
     assert [a.status for a in found] == ["rejected"]
     assert "no approver" in found[0].reason
@@ -293,3 +297,101 @@ def test_a_call_is_never_run_twice() -> None:
         run._handle(pb.AgentEvent(tool_call=request))
     run._pool.shutdown(wait=True)
     assert ran == ["hi"]
+
+
+def _weather_tool(seen: list[str]) -> Tool:
+    """A weather tool that asks first and records the cities it was run for."""
+
+    @tool(approval=True)
+    def weather(city: str) -> str:
+        """Get today's weather in a city.
+
+        Args:
+            city: The city's name.
+        """
+        seen.append(city)
+        return f"{city} is hot"
+
+    return weather
+
+
+@pytest.mark.parametrize(
+    ("typed", "prompts", "ran"),
+    [("a", 1, ["Lagos", "Kano"]), ("y", 2, ["Lagos", "Kano"]), ("x", 1, []), ("", 2, [])],
+)
+def test_the_terminal_approver_offers_once_or_for_the_run(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    typed: str,
+    prompts: int,
+    ran: list[str],
+) -> None:
+    questions: list[str] = []
+
+    def answer(prompt: str) -> str:
+        questions.append(prompt)
+        return typed
+
+    monkeypatch.setattr("builtins.input", answer)
+    seen: list[str] = []
+    both = calls(("weather", {"city": "Lagos"}), ("weather", {"city": "Kano"}))
+    Agent(MODEL, tools=[_weather_tool(seen)], approver=ask_in_terminal, engine=engine).run(both)
+    assert len(questions) == prompts
+    assert sorted(seen) == sorted(ran)
+    shown = capsys.readouterr().out
+    assert "The agent wants to use weather" in shown and "Lagos" in shown
+
+
+def test_the_terminal_approver_says_no_without_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    def closed(prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", closed)
+    request = ApprovalRequest(
+        id="act_1",
+        run_id="run_1",
+        tool="weather",
+        arguments={"city": "Lagos"},
+        summary='weather(city="Lagos")',
+        effects=(),
+        amount=None,
+        repeat=False,
+        can_approve_for_run=True,
+        timeout_seconds=300,
+    )
+    decision = ask_in_terminal(request)
+    assert not decision.approved and decision.approver == "terminal"
+
+
+def test_the_terminal_approver_offers_always_only_in_full(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = ApprovalRequest(
+        id="act_1",
+        run_id="run_1",
+        tool="write_file",
+        arguments={"path": "~/Videos/a.txt"},
+        summary='write_file(path="~/Videos/a.txt")',
+        effects=("files",),
+        amount=None,
+        repeat=False,
+        can_approve_for_run=True,
+        timeout_seconds=300,
+        asks="change files in ~/Videos",
+        can_approve_always=True,
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "always")
+    decision = ask_in_terminal(request)
+    assert decision.approved and decision.always and not decision.for_run
+    assert "approvals list" in capsys.readouterr().out
+    monkeypatch.setattr("builtins.input", lambda _: "always")
+    closed = ask_in_terminal(dataclasses.replace(request, can_approve_always=False))
+    assert not closed.approved
+
+
+def test_the_terminal_notifier_prints_for_the_person(capsys: pytest.CaptureFixture[str]) -> None:
+    tell_in_terminal(Notice("Please answer the macOS window.", "system_asking"))
+    assert "Please answer the macOS window." in capsys.readouterr().err
+    assert Agent(MODEL).notifier is tell_in_terminal
+    assert Agent(MODEL, notifier=None).notifier is None

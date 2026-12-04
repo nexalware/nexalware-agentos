@@ -46,7 +46,7 @@ func TestDriverManifestIsRefused(t *testing.T) {
 	cases := map[string]string{
 		"bad name":        "[drivers.Acme]\nkind = \"model\"\ncommand = [\"x\"]",
 		"reserved name":   "[drivers.nexalware]\nkind = \"model\"\ncommand = [\"x\"]",
-		"unknown kind":    "[drivers.acme]\nkind = \"tool\"\ncommand = [\"x\"]",
+		"unknown kind":    "[drivers.acme]\nkind = \"channel\"\ncommand = [\"x\"]",
 		"no command":      "[drivers.acme]\nkind = \"model\"",
 		"engine token":    "[drivers.acme]\nkind = \"model\"\ncommand = [\"x\"]\nsecrets = [\"NEXALWARE_ENGINE_TOKEN\"]",
 		"socket variable": "[drivers.acme]\nkind = \"model\"\ncommand = [\"x\"]\nsecrets = [\"NEXALWARE_DRIVER_SOCKET\"]",

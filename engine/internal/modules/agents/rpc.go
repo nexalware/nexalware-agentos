@@ -10,6 +10,7 @@ import (
 
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine/internal/modules/tools"
 	"github.com/nexalware/agentos/engine/internal/transport"
 )
 
@@ -33,7 +34,21 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 	if start == nil {
 		return models.ToStatus(bad("the first message must be start"))
 	}
-	sp, err := parseSpec(start.GetAgent())
+	box := s.module.toolbox
+	if box == nil {
+		box = tools.NewModule()
+	}
+	session, err := box.Open(start.GetFolder(), start.GetAgent().GetName())
+	if err != nil {
+		return models.ToStatus(bad("%s", err.Error()))
+	}
+	defer session.Close()
+	session.SetUser(start.GetLabels().GetUser(), start.GetUserSecrets())
+	session.SetSignIn(func(a tools.SignInAsk) error {
+		return stream.Send(&agentosv1.AgentEvent{Event: &agentosv1.AgentEvent_SignInRequired{SignInRequired: tools.SignInEvent(a)}})
+	})
+	sp, err := parseSpec(stream.Context(), start.GetAgent(), box, session)
+	session.SetSignIn(nil)
 	if err != nil {
 		return models.ToStatus(err)
 	}
@@ -46,13 +61,29 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 		return models.ToStatus(models.Fail(models.CodeUnavailable, "the models module is not running"))
 	}
 	if !s.module.acquire() {
-		return models.ToStatus(models.Fail(models.CodeBusy, "the engine is running as many agents as max_runs allows; try again shortly"))
+		return models.ToStatus(models.Fail(models.CodeBusy, "the engine is running as many agents as most_agents_at_once allows; try again shortly"))
 	}
 	defer s.module.release()
 
 	base, cancel := context.WithCancelCause(stream.Context())
 	defer cancel(nil)
 	r := newRun(sp, labelsOf(start.GetLabels()), service, s.module.log.Load())
+	r.s.session = session
+	session.SetSearch(func(ctx context.Context, query string) (tools.SearchAnswer, error) {
+		found, err := r.service.Search(ctx, query, r.labels)
+		if errors.Is(err, models.ErrNoWebSearch) {
+			return tools.SearchAnswer{}, tools.ErrNoModelSearch
+		}
+		if err != nil {
+			return tools.SearchAnswer{}, err
+		}
+		r.charge(found.Model, found.Completion)
+		answer := tools.SearchAnswer{Summary: found.Completion.Text}
+		for _, src := range found.Completion.Sources {
+			answer.Sources = append(answer.Sources, tools.SearchSource{URL: src.URL, Title: src.Title, Age: src.Age})
+		}
+		return answer, nil
+	})
 	r.formTeam(int(s.module.helpers.Load()))
 	ctx, stop := context.WithCancelCause(base)
 	defer stop(nil)

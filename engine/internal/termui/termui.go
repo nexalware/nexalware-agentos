@@ -312,6 +312,12 @@ func (s *Spinner) Fail(text string) {
 	s.ui.Fail(text)
 }
 
+// Warn finishes the step as done with something the user should know about.
+func (s *Spinner) Warn(text string) {
+	s.clear()
+	s.ui.Warn(text)
+}
+
 // Option is one answer to a question.
 type Option struct {
 	Label string

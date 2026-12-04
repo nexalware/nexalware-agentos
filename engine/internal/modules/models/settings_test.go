@@ -56,7 +56,7 @@ func TestConfigFileProvidersAndSecretFiles(t *testing.T) {
 	cfg, err := resolveFile(t, `
 [models]
 fallback_models = ["groq/x"]
-ollama_auto_pull = true
+download_missing_ollama_models = true
 
 [models.providers.acme-vllm]
 kind = "openai_compatible"
@@ -155,7 +155,7 @@ func TestOllamaSupervisorSurvivesUnrelatedReloads(t *testing.T) {
 		w.Write([]byte(`{"models":[]}`))
 	}))
 	defer ollama.Close()
-	p := newModelsProject(t, "[models]\nollama_auto_pull = false\n", "OLLAMA_BASE_URL="+ollama.URL+"/v1\n")
+	p := newModelsProject(t, "[models]\ndownload_missing_ollama_models = false\n", "OLLAMA_BASE_URL="+ollama.URL+"/v1\n")
 	m := NewModule()
 	if err := m.Start(context.Background(), p.env(t)); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestOllamaSupervisorSurvivesUnrelatedReloads(t *testing.T) {
 	if m.ollama["ollama"] != first {
 		t.Fatal("adding another provider restarted the ollama supervisor")
 	}
-	os.WriteFile(p.files.Config, []byte("[models]\nollama_auto_pull = true\n"), 0o600)
+	os.WriteFile(p.files.Config, []byte("[models]\ndownload_missing_ollama_models = true\n"), 0o600)
 	m.Reload(p.env(t))
 	if m.ollama["ollama"] == first {
 		t.Fatal("changing auto-pull kept the old supervisor")

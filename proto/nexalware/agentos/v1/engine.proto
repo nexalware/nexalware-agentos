@@ -42,6 +42,28 @@ service Engine {
 
   // ResolveAction records the real outcome of an action whose result never reached the engine.
   rpc ResolveAction(ResolveActionRequest) returns (Action);
+
+  // InspectMcpServer connects to an MCP server, lists its tools and explains what is wrong, with
+  // no agent and no model.
+  rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerResponse);
+
+  // CallMcpTool calls one tool of an MCP server from the developer's own code, with no agent and
+  // no model.
+  rpc CallMcpTool(CallMcpToolRequest) returns (CallMcpToolResponse);
+
+  // SignInMcp signs an account in to an MCP server on the internet: it sends the link to show the
+  // person, then waits until they signed in, up to 10 minutes.
+  rpc SignInMcp(SignInMcpRequest) returns (stream SignInMcpEvent);
+
+  // FinishSignIn completes a sign-in with what the sign-in service sent to an app's own return
+  // address, for apps on a server that set sign_in_return_address.
+  rpc FinishSignIn(FinishSignInRequest) returns (FinishSignInResponse);
+
+  // ListSignIns lists the sign-ins this engine keeps; tokens are never sent.
+  rpc ListSignIns(ListSignInsRequest) returns (ListSignInsResponse);
+
+  // SignOut removes sign-ins to a server and closes their connections.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
 }
 
 // HelloRequest identifies the SDK.
@@ -484,10 +506,16 @@ message AddMessage {
 //
 // Fields:
 //   labels: user and thread; thread selects the conversation memory. run is set by the engine.
+//   folder: The folder the agent starts in, absolute; it may change files there without asking. The
+//     SDK sends the program's folder, or the agent's start_in_folder. Empty means the engine's own.
+//   user_secrets: Secrets for this run only, by name, for MCP servers whose users each have their own
+//     account; kept in memory for the run and never logged.
 message StartRun {
   AgentSpec agent = 1;
   Message input = 2;
   CallLabels labels = 3;
+  string folder = 4;
+  map<string, string> user_secrets = 5;
 }
 
 // AgentSpec describes an agent; it is sent with every run.
@@ -530,6 +558,7 @@ enum Effect {
   EFFECT_COMMANDS = 4;
   EFFECT_MONEY = 5;
   EFFECT_MESSAGES = 6;
+  EFFECT_MCP = 7;
 }
 
 // ToolSpec describes one tool the agent may call.
@@ -544,6 +573,10 @@ enum Effect {
 //   function: Runs in the SDK's process.
 //   agent: Another agent used as a tool; its argument is {"task": string}.
 //   builtin: A tool of the engine's toolbox.
+//   mcp: The tools of an MCP server; name is the server's name, and each tool reaches the model as
+//     <name>__<tool>.
+//   driver: The tools of a tool driver named in nexalware.toml; name is the driver's name, and each
+//     tool reaches the model as <name>__<tool>.
 message ToolSpec {
   string name = 1;
   string description = 2;
@@ -554,8 +587,23 @@ message ToolSpec {
     FunctionTool function = 6;
     AgentSpec agent = 7;
     BuiltinTool builtin = 8;
+    McpServer mcp = 10;
+    DriverTools driver = 11;
   }
   ToolLimits limits = 9;
+}
+
+// DriverTools chooses which tools of a tool driver an agent gets.
+//
+// Fields:
+//   use_only_these_tools: When set, the agent gets only these of the driver's tools.
+//   never_use_these_tools: The agent never gets these.
+//   ask_before_using: These ask the approver before every call, on top of the tools the driver
+//     or the owner already makes ask.
+message DriverTools {
+  repeated string use_only_these_tools = 1;
+  repeated string never_use_these_tools = 2;
+  repeated string ask_before_using = 3;
 }
 
 // ToolLimits bound the amount a sensitive tool moves.
@@ -577,11 +625,47 @@ message FunctionTool {}
 // BuiltinTool names a tool of the engine's toolbox.
 //
 // Fields:
-//   name: e.g. "files" or "web_fetch".
-//   settings_json: The tool's settings, e.g. {"folders": ["~/notes"], "write": true}.
+//   name: e.g. "computer", "terminal", "files" or "web_fetch".
+//   settings_json: The tool's settings, e.g. {"ask": "everything"}; empty for the defaults.
 message BuiltinTool {
   string name = 1;
   string settings_json = 2;
+}
+
+// McpServer is an MCP server whose tools an agent may use.
+//
+// Fields:
+//   start_command: A program on this computer and its arguments, started in the run's folder with
+//     only the variables programs need and its secrets. Exactly one of start_command and url.
+//   url: A server on the internet: https, or http on this computer.
+//   secrets: For a program: the server's variable name, to the name of the variable in .env.
+//   headers: For a server on the internet: header name, to its value, where {NAME} is replaced
+//     with the variable NAME from .env.
+//   use_only_these_tools: When set, the agent gets only these of the server's tools.
+//   never_use_these_tools: The agent never gets these.
+//   run_without_asking: These run without asking; every other tool asks first.
+//   each_user_has_own_account: Each user (labels.user) signs in, or brings user_secrets, with their
+//     own account; the owner's .env and sign-in are never used for them.
+//   download_if_missing: Let npx, uvx and docker download what the start command needs.
+//   seconds_per_call: How long one call may take; 0 means 60, at most 900.
+//   sign_in_app_id, sign_in_app_secret: Names of variables in .env holding an app registered
+//     with the server's sign-in service, for services that do not let apps register themselves.
+//   sign_in_permissions: What signing in asks the person to allow (OAuth scopes), e.g. "repo";
+//     empty asks for what the server says it needs.
+message McpServer {
+  repeated string start_command = 1;
+  string url = 2;
+  map<string, string> secrets = 3;
+  map<string, string> headers = 4;
+  repeated string use_only_these_tools = 5;
+  repeated string never_use_these_tools = 6;
+  repeated string run_without_asking = 7;
+  bool each_user_has_own_account = 8;
+  bool download_if_missing = 9;
+  double seconds_per_call = 10;
+  string sign_in_app_id = 11;
+  string sign_in_app_secret = 12;
+  repeated string sign_in_permissions = 13;
 }
 
 // ToolResult answers one ToolCallRequested.
@@ -601,9 +685,13 @@ message ToolResult {
 //
 // Fields:
 //   reason: Told to the model when rejected.
-//   for_run: Approve this tool for the rest of the run, where can_approve_for_run allows it.
+//   for_run: Approve for the rest of the run, where can_approve_for_run allows it: the tool, or for a
+//     built-in tool what asks names, e.g. changing files in that folder.
 //   approver: Who decided, written to the action log.
 //   confirm_repeat: Needed to approve a repeat.
+//   always: Approve, and allow what asks names for this agent in every later task on this computer,
+//     where can_approve_always allows it. The person sees and removes these with
+//     nexalware agentos approvals list|forget.
 message ApprovalDecision {
   string approval_id = 1;
   bool approved = 2;
@@ -611,6 +699,7 @@ message ApprovalDecision {
   bool for_run = 4;
   string approver = 5;
   bool confirm_repeat = 6;
+  bool always = 7;
 }
 
 // CancelRun stops the run and every helper.
@@ -628,7 +717,22 @@ message AgentEvent {
     ToolCallRequested tool_call = 4;
     ApprovalRequired approval = 5;
     RunCompleted completed = 6;
+    SignInRequired sign_in_required = 7;
   }
+}
+
+// SignInRequired asks the person to sign in to an MCP server; the run waits up to 10 minutes.
+//
+// Fields:
+//   server: The server's name.
+//   link: Where to sign in; open it in the person's browser.
+//   site: The sign-in page's host, e.g. github.com, to tell people where they are going.
+//   user: The user who should sign in (labels.user); empty for the owner of the engine.
+message SignInRequired {
+  string server = 1;
+  string link = 2;
+  string site = 3;
+  string user = 4;
 }
 
 // RunStarted is the first event of a run.
@@ -645,7 +749,11 @@ message RunStarted {
   string advice = 4;
 }
 
-// ProgressKind is what happened.
+// ProgressKind is what happened. SYSTEM_ASKING: the operating system may be asking the person
+// something in its own window, e.g. whether to let Terminal control Safari, and the agent waits for
+// the answer; show it to the person. FILE_CHANGED: a built-in tool made, changed, moved or deleted a
+// file or folder; path, diff, added and removed say how. COMMAND_RAN: a built-in tool started a
+// command; message is the command.
 enum ProgressKind {
   PROGRESS_KIND_UNSPECIFIED = 0;
   PROGRESS_KIND_HELPER_STARTED = 1;
@@ -656,6 +764,9 @@ enum ProgressKind {
   PROGRESS_KIND_TOOL_FINISHED = 6;
   PROGRESS_KIND_MESSAGE_RECEIVED = 7;
   PROGRESS_KIND_MESSAGE_REFUSED = 8;
+  PROGRESS_KIND_SYSTEM_ASKING = 9;
+  PROGRESS_KIND_FILE_CHANGED = 10;
+  PROGRESS_KIND_COMMAND_RAN = 11;
 }
 
 // Progress says what is happening, in plain words fit for the end user.
@@ -664,7 +775,13 @@ enum ProgressKind {
 //   run_id: The run it is about: the agent's or a helper's.
 //   parent_run_id: The agent's run when run_id is a helper.
 //   task: A helper's task, in a few words.
-//   message: e.g. "Started a helper: Nigeria"; never technical details.
+//   message: e.g. "Started a helper: Nigeria"; never technical details, except the command of
+//     COMMAND_RAN.
+//   path: FILE_CHANGED: the file or folder, from the starting folder when inside it, else with the
+//     home folder as ~.
+//   diff: FILE_CHANGED: the lines removed ("- ") and added ("+ ") with a little context ("  "),
+//     shortened for long changes; empty for folders, moves and deletes.
+//   added, removed: FILE_CHANGED: how many lines were added and removed.
 message Progress {
   ProgressKind kind = 1;
   string run_id = 2;
@@ -672,6 +789,10 @@ message Progress {
   string task = 4;
   string tool = 5;
   string message = 6;
+  string path = 7;
+  string diff = 8;
+  int32 added = 9;
+  int32 removed = 10;
 }
 
 // ToolCallRequested asks the SDK to run one of its function tools.
@@ -704,6 +825,11 @@ message ToolCallRequested {
 //   repeat: The same tool and arguments already ran in this run; approving it needs confirm_repeat.
 //   can_approve_for_run: for_run is allowed; never for money tools or repeats.
 //   agent: The name of the agent whose tool it is.
+//   asks: What the person is asked to allow, in plain words, e.g. "change files in ~/Videos"; empty for
+//     a tool that always asks.
+//   can_approve_always: always is allowed: only for changing or deleting files in a folder, the
+//     internet for commands, or a program's commands; never for keys, system folders, installs, money,
+//     repeats or tools that ask every time.
 message ApprovalRequired {
   string approval_id = 1;
   string run_id = 2;
@@ -716,6 +842,8 @@ message ApprovalRequired {
   optional double amount = 9;
   bool can_approve_for_run = 10;
   string agent = 11;
+  string asks = 12;
+  bool can_approve_always = 13;
 }
 
 // HelperOutcome is how a helper ended.
@@ -760,4 +888,167 @@ message RunCompleted {
   bool cost_known = 8;
   repeated HelperSummary helpers = 9;
   bool incomplete = 10;
+}
+
+// McpTarget is an MCP server as one program uses it: its settings, folder and account.
+//
+// Fields:
+//   name: The server's name, as in ToolSpec.name.
+//   server: Its settings.
+//   folder: The folder a program starts in; empty means the engine's folder.
+//   user: Whose account, for servers where each user has their own.
+//   user_secrets: That user's secrets, kept only in memory for this call.
+message McpTarget {
+  string name = 1;
+  McpServer server = 2;
+  string folder = 3;
+  string user = 4;
+  map<string, string> user_secrets = 5;
+}
+
+// InspectMcpServerRequest names the server to inspect.
+message InspectMcpServerRequest {
+  McpTarget target = 1;
+}
+
+// McpTool is one tool an MCP server offers.
+//
+// Fields:
+//   name: The server's own name for it, as the tool lists use it.
+//   model_name: The name the model sees, <server>__<tool>; empty when it is not offered.
+//   description: What the server says it does.
+//   parameters_json: Its JSON Schema.
+//   offered: The agent gets it, after use_only_these_tools and never_use_these_tools.
+//   asks_first: It asks before every call; false for run_without_asking.
+message McpTool {
+  string name = 1;
+  string model_name = 2;
+  string description = 3;
+  string parameters_json = 4;
+  bool offered = 5;
+  bool asks_first = 6;
+}
+
+// InspectMcpServerResponse is what the server offers and what is wrong.
+//
+// Fields:
+//   tools: Every tool the server offers, in its order; empty when it could not be reached.
+//   problems: What stops an agent from using it, each in plain words with steps to fix it.
+//   sign_in_needed: When the server needs someone to sign in first, how to; agents ask for it
+//     themselves, so it is not a problem.
+message InspectMcpServerResponse {
+  repeated McpTool tools = 1;
+  repeated string problems = 2;
+  string sign_in_needed = 3;
+}
+
+// CallMcpToolRequest is one call of one tool.
+//
+// Fields:
+//   tool: The server's own name for the tool.
+//   arguments_json: Its arguments as a JSON object; empty means none.
+message CallMcpToolRequest {
+  McpTarget target = 1;
+  string tool = 2;
+  string arguments_json = 3;
+}
+
+// CallMcpToolResponse is what the tool returned.
+//
+// Fields:
+//   text: Its text, joined; at most 100,000 characters.
+//   structured_json: Its structured result, when it gave one.
+//   images: Its pictures.
+//   also: Other parts, each described in one line.
+//   failed: The server says the call failed; text says why.
+message CallMcpToolResponse {
+  string text = 1;
+  string structured_json = 2;
+  repeated Image images = 3;
+  repeated string also = 4;
+  bool failed = 5;
+}
+
+// SignInMcpRequest names the server and account to sign in.
+message SignInMcpRequest {
+  McpTarget target = 1;
+}
+
+// SignInMcpEvent is a step of signing in: first the link, then done.
+//
+// Fields:
+//   ask: Show this link to the person.
+//   done: They signed in; already is true when they were signed in before.
+message SignInMcpEvent {
+  oneof event {
+    SignInRequired ask = 1;
+    SignInDone done = 2;
+  }
+}
+
+// SignInDone ends a sign-in.
+message SignInDone {
+  string server = 1;
+  string user = 2;
+  bool already = 3;
+}
+
+// FinishSignInRequest is what the sign-in service sent to the return address: its state and code,
+// or an error when the person said no, and iss, the service's own address, when it sends one.
+message FinishSignInRequest {
+  string state = 1;
+  string code = 2;
+  string error = 3;
+  string iss = 4;
+}
+
+// FinishSignInResponse says who signed in to which server.
+message FinishSignInResponse {
+  string server = 1;
+  string user = 2;
+}
+
+// ListSignInsRequest lists every sign-in.
+message ListSignInsRequest {}
+
+// SignInInfo is one kept sign-in, without its tokens.
+//
+// Fields:
+//   server: The server's name when it was signed in.
+//   url: The server's address.
+//   user: Whose account; empty for the owner's.
+//   site: The sign-in service's address.
+//   scope: The permissions given.
+//   signed_in_ms, expires_ms: When they signed in, and when the access token ends (0 when unknown);
+//     it is renewed by itself when it can be.
+message SignInInfo {
+  string server = 1;
+  string url = 2;
+  string user = 3;
+  string site = 4;
+  string scope = 5;
+  int64 signed_in_ms = 6;
+  int64 expires_ms = 7;
+}
+
+// ListSignInsResponse is every kept sign-in.
+message ListSignInsResponse {
+  repeated SignInInfo sign_ins = 1;
+}
+
+// SignOutRequest names the sign-ins to remove.
+//
+// Fields:
+//   server: The server's name or address.
+//   user: Whose account; empty for the owner's.
+//   all_users: Every account's sign-in to the server.
+message SignOutRequest {
+  string server = 1;
+  string user = 2;
+  bool all_users = 3;
+}
+
+// SignOutResponse says how many sign-ins were removed.
+message SignOutResponse {
+  int32 removed = 1;
 }

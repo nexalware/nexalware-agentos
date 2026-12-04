@@ -137,7 +137,7 @@ A **driver** is a program the engine starts and talks to over gRPC on a private 
 
 ```toml
 [drivers.acme-llm]
-kind = "model"                           # model now; tool, memory, channel, device, guard later
+kind = "model"                           # model and tool now; memory, channel, device, guard later
 command = ["./drivers/acme-llm"]         # the user installs it; the engine never downloads drivers
 secrets = ["ACME_API_KEY"]               # the only variables from .env the driver receives
 ```

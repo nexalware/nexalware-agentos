@@ -222,7 +222,7 @@ func (h *Holder) Close() {
 	h.retire()
 }
 
-// Resolve reads a [section]'s store, path and url_env settings into a Config.
+// Resolve reads a [section]'s store, path and database_address_in_env settings into a Config.
 func Resolve(section, kind, path, urlEnv, defaultPath, defaultURLEnv string, getenv func(string) string, allowNone bool) (Config, error) {
 	cfg := Config{Kind: kind, Path: path}
 	if cfg.Kind == "" {
@@ -235,7 +235,7 @@ func Resolve(section, kind, path, urlEnv, defaultPath, defaultURLEnv string, get
 		}
 	case Postgres:
 		if cfg.Path != "" {
-			return Config{}, fmt.Errorf("%s.path is for sqlite only; postgres reads its address from url_env", section)
+			return Config{}, fmt.Errorf("%s.path is for sqlite only; postgres reads its address from the .env variable named by database_address_in_env", section)
 		}
 		name := urlEnv
 		if name == "" {

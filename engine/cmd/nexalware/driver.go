@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/nexalware/agentos/engine/internal/drivercheck"
@@ -19,32 +20,37 @@ const driverGoVersion = "1.27.4"
 
 const driverUsage = `usage: nexalware agentos driver <command>
 
-  new <name> [-kind model] [-dir path] [-module path]
+  new <name> [-kind model|tool] [-dir path] [-module path]
                  create a working driver project to start from
-  test [-secret NAME]... [-model m] [-run text] [-v] -- <driver command>
+  test [-kind model|tool] [-secret NAME]... [-model m] [-run text] [-v] -- <driver command>
                  check that a driver follows the driver protocol`
 
-const driverNewUsage = `usage: nexalware agentos driver new <name> [-kind model] [-dir path] [-module path]
+const driverNewUsage = `usage: nexalware agentos driver new <name> [-kind model|tool] [-dir path] [-module path]
 
-Creates a Go project for a model driver that serves one echo model, ready to build and test.
+Creates a Go project for a driver, ready to build and test: a model driver serves one echo
+model; a tool driver gives agents one tool that tells the time in a city.
 
-  -kind model     what the driver provides; only model for now
+  -kind model     what the driver provides: model (default) adds models, tool gives agents tools
   -dir path       where to create it; default ./<name>
   -module path    its Go module path; default example.com/<name>
   -engine path    build against a local AgentOS engine checkout, for developing AgentOS itself`
 
-const driverTestUsage = `usage: nexalware agentos driver test [-secret NAME]... [-model m] [-run text] [-v] -- <driver command>
+const driverTestUsage = `usage: nexalware agentos driver test [-kind model|tool] [-secret NAME]... [-model m] [-run text] [-v] -- <driver command>
 
 Starts a driver the way the engine does, with only the listed secrets in its environment,
-and checks the handshake, health, models, chat, streaming, voice and shutdown. Chat and
-voice checks make a few small calls to the driver's models.
+and checks the handshake, health and shutdown. For a model driver it also checks models,
+chat, streaming and voice, with a few small calls to its models. For a tool driver it checks
+its tools, and calls only a tool that changes and touches nothing.
 
+  -kind model    what the driver provides: model (default) or tool
   -secret NAME   pass this variable from the environment or .env; repeat for each
   -model m       the chat model to call; default the first one the driver lists
   -run text      only checks whose name contains text, e.g. chat
   -v             show the driver's output when a check fails
 
-Example: nexalware agentos driver test -secret ACME_API_KEY -- ./acme-llm`
+Examples:
+  nexalware agentos driver test -secret ACME_API_KEY -- ./acme-llm
+  nexalware agentos driver test -kind tool -- ./weather`
 
 // driverCommand runs nexalware agentos driver new or test.
 func driverCommand(args []string) error {
@@ -103,8 +109,12 @@ func driverNew(args []string) error {
 	fmt.Printf("created %s\n\nnext:\n", opts.Dir)
 	fmt.Printf("  cd %s\n", opts.Dir)
 	fmt.Println("  go mod tidy                 # downloads the driver kit")
-	fmt.Printf("  go build -o %s .\n", name)
-	fmt.Printf("  nexalware agentos driver test -- ./%s\n\n", name)
+	fmt.Printf("  go build -o %s .\n", programName(name))
+	kindFlag := ""
+	if *kind != "model" {
+		kindFlag = "-kind " + *kind + " "
+	}
+	fmt.Printf("  nexalware agentos driver test %s-- ./%s\n\n", kindFlag, name)
 	fmt.Println("README.md shows how to add it to nexalware.toml.")
 	return nil
 }
@@ -128,6 +138,7 @@ func driverTest(args []string) error {
 	var names secretNames
 	flags.Var(&names, "secret", "")
 	model := flags.String("model", "", "")
+	kind := flags.String("kind", "model", "")
 	run := flags.String("run", "", "")
 	verbose := flags.Bool("v", false, "")
 	flags.Parse(args)
@@ -151,7 +162,15 @@ func driverTest(args []string) error {
 		return err
 	}
 	_, err = drivercheck.Run(context.Background(), drivercheck.Options{
-		Command: command, Dir: dir, Secrets: secrets, Model: *model, Run: *run, Verbose: *verbose, Out: os.Stdout,
+		Kind: *kind, Command: command, Dir: dir, Secrets: secrets, Model: *model, Run: *run, Verbose: *verbose, Out: os.Stdout,
 	})
 	return err
+}
+
+// programName is the file go build should write for a driver: Windows runs only programs ending in .exe.
+func programName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }

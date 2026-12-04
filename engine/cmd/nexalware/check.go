@@ -58,6 +58,7 @@ type candidate struct {
 	provider models.ProviderConfig
 	tested   bool
 	passed   bool
+	commands bool
 	tier     models.Tier
 }
 
@@ -66,7 +67,7 @@ type candidate struct {
 func checkModels(args []string) error {
 	flags := flag.NewFlagSet("models check", flag.ExitOnError)
 	yes := flags.Bool("yes", false, "answer every question with its default and save, e.g. in scripts")
-	noTest := flags.Bool("no-test", false, "add new models without the practice task")
+	noTest := flags.Bool("no-test", false, "add new models without the practice tasks")
 	flags.Parse(args)
 	ui := termui.New(*yes)
 	err := runCheck(ui, "nexalware.toml", *yes, *noTest)
@@ -331,7 +332,8 @@ func hintFor(c candidate) string {
 	return displayName(c.provider.Name, c.provider.Kind)
 }
 
-// practice offers the practice task to the new models that may use tools, then runs it on each.
+// practice offers the practice tasks to the new models that may use tools, then runs them on each:
+// the tools task, then, for a model that passed it, the commands task.
 func practice(ui *termui.UI, added []candidate) error {
 	var testable []int
 	cloud := false
@@ -348,15 +350,16 @@ func practice(ui *termui.UI, added []candidate) error {
 	}
 	cost := "Free: they run on this computer."
 	if cloud {
-		cost = "Costs less than $0.01 in total. Models on this computer are free."
+		cost = "Costs about $0.01 for each cloud model. Models on this computer are free."
 	}
 	question := fmt.Sprintf("Test the %d new models before your agents use them?", len(testable))
 	if len(testable) == 1 {
 		question = "Test the new model before your agents use it?"
 	}
 	help := []string{
-		"Agents use tools, like checking the weather or sending a message, and some",
-		"models are bad at it. We send each model one short practice task to check.",
+		"Agents use tools, like checking the weather or running a command on your",
+		"computer, and some models are bad at it. We give each model two short",
+		"practice tasks: one with a tool, one with commands on a pretend computer.",
 		cost,
 	}
 	test, err := ui.Confirm(question, help, "Yes, test them", "Not now", true)
@@ -374,12 +377,21 @@ func practice(ui *termui.UI, added []candidate) error {
 		err := models.ProbeTools(ctx, c.provider, &http.Client{}, c.offered.Model)
 		cancel()
 		c.tested, c.passed = true, err == nil
-		if err == nil {
-			done.Done(c.offered.Model+" passed", "your agents can use it")
+		if err != nil {
+			done.Fail(c.offered.Model + " had trouble using tools")
+			ui.Line(ui.Dim(plainError(c.provider.Kind, err) + ". Agents won't use it; it can still chat."))
 			continue
 		}
-		done.Fail(c.offered.Model + " had trouble using tools")
-		ui.Line(ui.Dim(plainError(c.provider.Kind, err) + ". Agents won't use it; it can still chat."))
+		ctx, cancel = context.WithTimeout(context.Background(), probeTimeout)
+		err = models.ProbeCommands(ctx, c.provider, &http.Client{}, c.offered.Model)
+		cancel()
+		c.commands = err == nil
+		if err == nil {
+			done.Done(c.offered.Model+" passed both", "your agents can use it, also for computer tasks")
+			continue
+		}
+		done.Warn(c.offered.Model + " passed the tools task but made mistakes with commands")
+		ui.Line(ui.Dim(plainError(c.provider.Kind, err) + ". Agents can use it, but agents that run commands will show a warning."))
 	}
 	ui.Gap()
 	return nil
@@ -427,8 +439,11 @@ func changeLines(kept []candidate, gone []models.Unavailable) []string {
 	var lines []string
 	for _, c := range kept {
 		note := ""
-		if !c.passed {
+		switch {
+		case !c.passed:
 			note = ", chat only"
+		case !c.commands:
+			note = ", not for commands"
 		}
 		lines = append(lines, fmt.Sprintf("+ Add          %-34s as %s%s", c.offered.Model, levelName(c.tier), note))
 	}
@@ -438,7 +453,7 @@ func changeLines(kept []candidate, gone []models.Unavailable) []string {
 	return lines
 }
 
-// entries turns the chosen models into catalog entries; only a passed practice task earns "tools".
+// entries turns the chosen models into catalog entries; only passed practice tasks earn "tools" and "commands".
 func entries(kept []candidate) []models.ChatModel {
 	out := make([]models.ChatModel, 0, len(kept))
 	for _, c := range kept {
@@ -451,6 +466,9 @@ func entries(kept []candidate) []models.ChatModel {
 		}
 		if c.passed {
 			m.Features = []string{models.FeatureTools}
+		}
+		if c.commands {
+			m.Features = append(m.Features, models.FeatureCommands)
 		}
 		if c.offered.Local {
 			m.Price = &models.Price{}
@@ -515,9 +533,12 @@ func renderModels(add []models.ChatModel, gone []models.Unavailable, now time.Ti
 		fmt.Fprintf(&b, "tier = %s          # %s\n", strconv.Quote(string(m.Tier)), levelName(m.Tier))
 		fmt.Fprintf(&b, "context_window = %d\n", m.ContextWindow)
 		fmt.Fprintf(&b, "inputs = %s\n", quoteList(m.Inputs))
-		if len(m.Features) > 0 {
-			fmt.Fprintf(&b, "features = %s    # passed the practice task on %s\n", quoteList(m.Features), now.Format("2006-01-02"))
-		} else {
+		switch {
+		case m.Has(models.FeatureCommands):
+			fmt.Fprintf(&b, "features = %s    # passed both practice tasks on %s\n", quoteList(m.Features), now.Format("2006-01-02"))
+		case len(m.Features) > 0:
+			fmt.Fprintf(&b, "features = %s    # passed the tools task on %s; made mistakes with commands\n", quoteList(m.Features), now.Format("2006-01-02"))
+		default:
 			b.WriteString("features = []             # not tested with tools, so agents don't use it\n")
 		}
 		if m.Price != nil {

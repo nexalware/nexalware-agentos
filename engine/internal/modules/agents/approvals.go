@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
 	"github.com/nexalware/agentos/engine/internal/modules/actions"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine/internal/modules/tools"
 )
 
 // Words the model reads when a sensitive call did not simply succeed.
@@ -77,17 +79,21 @@ func (r *run) decide(d *agentosv1.ApprovalDecision) {
 }
 
 // sensitiveCall runs one call of a sensitive tool: it checks limits, records the action, asks for
-// approval when needed, runs it once, and records what happened.
-func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, arguments string) models.Message {
+// approval when needed, runs it once, and records what happened. missing is what a built-in tool's
+// call needs that the person has not allowed for the run yet.
+func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, arguments string, missing []tools.Need) models.Message {
 	r.sensitive.turn.Lock()
 	defer r.sensitive.turn.Unlock()
-	sum := sha256.Sum256([]byte(arguments))
+	if len(missing) > 0 && r.s.session != nil {
+		missing = r.s.session.Missing(missing)
+	}
+	sum := sha256.Sum256([]byte(canonical(arguments)))
 	hash := hex.EncodeToString(sum[:])
 	repeatKey := t.def.Name + "/" + hash
 	a := actions.Action{
 		ID: newID("act"), RunID: r.id, Agent: r.spec.name, Tool: t.def.Name, Arguments: arguments,
 		ArgumentsHash: hash, Effects: t.effects, User: r.labels.User, Thread: r.labels.Thread,
-		Repeat: r.sensitive.done[repeatKey], CreatedMS: time.Now().UnixMilli(),
+		Repeat: r.sensitive.done[repeatKey] && t.run == nil, CreatedMS: time.Now().UnixMilli(),
 	}
 	a.IdempotencyKey = idempotencyKey(r.id, a.ID)
 	amount, why := t.amountOf(arguments)
@@ -95,8 +101,11 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 	if why == "" {
 		why = r.overLimit(t, amount)
 	}
+	if why == "" {
+		why = r.declinedBefore(t.def.Name, repeatKey)
+	}
 	approvedBy, preApproved := r.sensitive.forRun[t.def.Name]
-	needsAsking := t.approval && !(preApproved && !a.Repeat)
+	needsAsking := t.approval && !(preApproved && !a.Repeat) || len(missing) > 0
 	if why == "" && needsAsking && !r.reserveApproval() {
 		why = fmt.Sprintf("this run already asked for %d approvals, the most allowed", maxApprovalsPerRun)
 	}
@@ -115,19 +124,20 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 		return toolError(c, "refused: "+why+"."+nothingDone)
 	}
 	if a.Status == actions.AwaitingApproval {
-		if why = r.approve(ctx, t, a); why != "" {
+		if why = r.approve(ctx, t, a, missing); why != "" {
 			return toolError(c, why+nothingDone)
 		}
+		ctx = tools.Approved(ctx)
 	}
 	r.sensitive.done[repeatKey] = true
 	if amount != nil {
 		r.sensitive.spent[t.def.Name] += *amount
 	}
-	answer, how, reason := r.dispatch(ctx, c, arguments, a.ID, a.IdempotencyKey)
+	answer, how, reason := r.perform(ctx, c, t, arguments, a.ID, a.IdempotencyKey)
 	switch how {
 	case answered:
 		r.move(a, actions.Running, actions.Change{Status: actions.Done, Output: answer.output})
-		return toolOutput(c, answer.output)
+		return withPictures(toolOutput(c, answer.output), answer.pictures)
 	case reportedError:
 		r.move(a, actions.Running, actions.Change{Status: actions.Failed, Error: answer.err})
 		return toolError(c, answer.err+"."+mayHaveRun)
@@ -138,7 +148,7 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 
 // approve asks the approver and waits, with the run's clock stopped; it returns why nothing will be
 // done, or "" when the action was approved.
-func (r *run) approve(ctx context.Context, t tool, a actions.Action) string {
+func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []tools.Need) string {
 	answer := make(chan *agentosv1.ApprovalDecision, 1)
 	r.s.mu.Lock()
 	r.s.approvals[a.ID] = answer
@@ -151,7 +161,8 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action) string {
 	request := &agentosv1.ApprovalRequired{
 		ApprovalId: a.ID, RunId: r.id, Tool: t.def.Name, ArgumentsJson: a.Arguments,
 		TimeoutSeconds: r.spec.approvalTimeout.Seconds(), Summary: summary(t.def.Name, a.Arguments),
-		Repeat: a.Repeat, Amount: a.Amount, CanApproveForRun: !t.money() && !a.Repeat, Agent: r.spec.name,
+		Repeat: a.Repeat, Amount: a.Amount, CanApproveForRun: !t.money() && !a.Repeat && !onlyEveryTime(missing), Agent: r.spec.name,
+		Asks: cmp.Or(asks(missing), t.asking), CanApproveAlways: !t.approval && !a.Repeat && r.s.session != nil && tools.CanSave(missing),
 	}
 	for _, name := range t.effects {
 		request.Effects = append(request.Effects, actions.ToProto(actions.Action{Effects: []string{name}}).GetEffects()...)
@@ -169,7 +180,8 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action) string {
 	case d = <-answer:
 	case <-timer.C:
 		r.move(a, actions.AwaitingApproval, actions.Change{Status: actions.Expired, Reason: "no answer in time"})
-		return "the approver did not answer in time, so it was rejected."
+		r.decline(t.def.Name, a.ArgumentsHash, false)
+		return "the approver did not answer in time, so it was rejected. Do not try it again; tell the user."
 	case <-r.clientDone:
 		r.move(a, actions.AwaitingApproval, actions.Change{Status: actions.Expired, Reason: "the program that asks the approver stopped"})
 		return "the program that asks the approver stopped, so it was rejected."
@@ -182,22 +194,108 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action) string {
 	switch {
 	case !d.GetApproved():
 		r.move(a, actions.AwaitingApproval, actions.Change{Status: actions.Rejected, Approver: approver, Reason: "rejected: " + reason})
-		if reason == "" {
-			return "the approver rejected it."
+		r.decline(t.def.Name, a.ArgumentsHash, d.GetForRun())
+		said := "it was declined"
+		if d.GetForRun() {
+			said = "every " + t.def.Name + " call was declined for the rest of this run"
 		}
-		return "the approver rejected it: " + reason
+		if reason != "" {
+			said += ": " + reason
+		}
+		return said + ". Do not try it again or ask a helper to; tell the user it was declined."
 	case a.Repeat && !d.GetConfirmRepeat():
 		r.move(a, actions.AwaitingApproval, actions.Change{Status: actions.Rejected, Approver: approver,
 			Reason: "it repeats an earlier action of this run and the approver did not confirm the repeat"})
 		return "it repeats an action already done in this run, and the approver did not confirm doing it again."
 	}
+	always := d.GetAlways() && request.GetCanApproveAlways()
+	if always {
+		approver += " (always)"
+	}
 	if !r.move(a, actions.AwaitingApproval, actions.Change{Status: actions.Running, Approver: approver}) {
 		return "the approval could not be recorded."
 	}
+	if always {
+		if err := r.s.session.Always(missing); err != nil {
+			r.log.Warn("an always answer could not be saved; it holds for this task only", "error", err)
+		}
+		return ""
+	}
 	if d.GetForRun() && request.GetCanApproveForRun() {
-		r.sensitive.forRun[t.def.Name] = approver + " (for the rest of the run)"
+		if len(missing) > 0 && r.s.session != nil {
+			r.s.session.Grant(missing)
+		}
+		if t.approval {
+			r.sensitive.forRun[t.def.Name] = approver + " (for the rest of the run)"
+		}
 	}
 	return ""
+}
+
+// asks writes what the person is asked to allow, in plain words.
+func asks(missing []tools.Need) string {
+	words := make([]string, 0, len(missing))
+	for _, n := range missing {
+		if !slices.Contains(words, n.Words) {
+			words = append(words, n.Words)
+		}
+	}
+	return strings.Join(words, "; ")
+}
+
+// onlyEveryTime reports whether everything missing is asked about on every call, so it cannot be
+// allowed for the rest of the run.
+func onlyEveryTime(missing []tools.Need) bool {
+	if len(missing) == 0 {
+		return false
+	}
+	for _, n := range missing {
+		if n.Kind != tools.NeedSecret && n.Kind != tools.NeedSystem && n.Kind != tools.NeedInstall {
+			return false
+		}
+	}
+	return true
+}
+
+// decline remembers a call the approver said no to, for every agent and helper of the run, and with
+// forRun the whole tool.
+func (r *run) decline(tool, hash string, forRun bool) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.declined[tool+"/"+hash] = true
+	if forRun {
+		r.s.blocked[tool] = true
+	}
+}
+
+// declinedBefore says why a call is refused without asking, because the approver already said no to
+// it, or to its tool for the rest of the run; "" when it may be asked about.
+func (r *run) declinedBefore(tool, key string) string {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	switch {
+	case r.s.blocked[tool]:
+		return "every " + tool + " call was declined for the rest of this run, so it was not asked again. Tell the user it was declined"
+	case r.s.declined[key]:
+		return "this exact call was already declined in this run, so it was not asked again. Do not try it again; tell the user it was declined"
+	}
+	return ""
+}
+
+// canonical writes JSON arguments with sorted keys and no spaces, keeping numbers exactly, so the same
+// call is recognised however the model spaced or ordered it.
+func canonical(arguments string) string {
+	d := json.NewDecoder(strings.NewReader(arguments))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return arguments
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return arguments
+	}
+	return string(out)
 }
 
 // reserveApproval counts one more approval for the whole run, or reports that the cap is reached.

@@ -3,11 +3,13 @@ package agents
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -15,6 +17,7 @@ import (
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
 	"github.com/nexalware/agentos/engine/internal/modules/actions"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine/internal/modules/tools"
 )
 
 // Defaults and bounds of a run, from ADR 0004.
@@ -27,6 +30,8 @@ const (
 	defaultMaxSteps        = 8
 	maxMaxSteps            = 100
 	defaultTimeout         = 120 * time.Second
+	computerMaxSteps       = 50
+	computerTimeout        = 30 * time.Minute
 	maxTimeout             = 24 * time.Hour
 	maxToolsPerAgent       = 64
 	maxToolCallsPerStep    = 8
@@ -72,6 +77,7 @@ type spec struct {
 // Fields:
 //
 //	approval: Ask the approver before every call.
+//	asking: What the person is asked to allow, in plain words, when nothing more precise is known.
 //	effects: Effect names; a tool with effects or approval is sensitive.
 //	agent: For an agent used as a tool, its spec; nil for a function tool.
 //	amount: The argument holding the amount; "" when the tool has none.
@@ -85,6 +91,11 @@ type tool struct {
 	maxAmount *float64
 	maxTotal  *float64
 	agent     *spec
+	touches   []string
+	asking    string
+	needs     func(arguments json.RawMessage) ([]tools.Need, error)
+	timeout   time.Duration
+	run       func(ctx context.Context, arguments json.RawMessage) (string, error)
 }
 
 // sensitive reports whether each call is recorded in the action log.
@@ -97,10 +108,14 @@ func (t tool) money() bool {
 	return slices.Contains(t.effects, "money")
 }
 
-// parseSpec validates an agent spec from the protocol, with the agents it uses as tools; every agent
-// in the tree needs its own name, so each tool call can be traced to the agent that made it.
-func parseSpec(a *agentosv1.AgentSpec) (spec, error) {
-	s, err := parseSpecAt(a, 1)
+// parseSpec validates an agent spec from the protocol, with the agents it uses as tools, for a run
+// on this computer; every agent in the tree needs its own name, so each tool call can be traced to
+// the agent that made it.
+func parseSpec(ctx context.Context, a *agentosv1.AgentSpec, box *tools.Module, session *tools.Session) (spec, error) {
+	if box == nil {
+		box = tools.NewModule()
+	}
+	s, err := parseSpecAt(ctx, a, 1, box, box.Policy(), session)
 	if err != nil {
 		return spec{}, err
 	}
@@ -126,8 +141,8 @@ func parseSpec(a *agentosv1.AgentSpec) (spec, error) {
 	return s, nil
 }
 
-// parseSpecAt validates one agent of the tree; depth 1 is the run's own agent.
-func parseSpecAt(a *agentosv1.AgentSpec, depth int) (spec, error) {
+// parseSpecAt validates one agent of the tree under the owner's rules; depth 1 is the run's own agent.
+func parseSpecAt(ctx context.Context, a *agentosv1.AgentSpec, depth int, box *tools.Module, policy tools.Policy, session *tools.Session) (spec, error) {
 	if a == nil {
 		return spec{}, bad("agent is required")
 	}
@@ -164,23 +179,154 @@ func parseSpecAt(a *agentosv1.AgentSpec, depth int) (spec, error) {
 		return spec{}, bad("an agent may have at most %d tools", maxToolsPerAgent)
 	}
 	for i, t := range a.GetTools() {
-		parsed, err := parseTool(t, depth)
+		var parsed []tool
+		var err error
+		switch {
+		case t.GetBuiltin() != nil:
+			parsed, err = parseBuiltin(t, box, session)
+		case t.GetMcp() != nil:
+			parsed, err = parseMCP(ctx, t, box, session)
+		case t.GetDriver() != nil:
+			parsed, err = parseDriver(ctx, t, box, session)
+		default:
+			var one tool
+			one, err = parseTool(ctx, t, depth, box, policy, session)
+			parsed = []tool{one}
+		}
 		if err != nil {
 			return spec{}, bad("tools[%d]: %s", i, err.Error())
 		}
-		if _, taken := s.tools[parsed.def.Name]; taken {
-			return spec{}, bad("tools[%d]: another tool is already named %q", i, parsed.def.Name)
+		for _, p := range parsed {
+			if err := p.obey(policy); err != nil {
+				return spec{}, bad("tools[%d]: %s", i, err.Error())
+			}
+			if other, taken := s.tools[p.def.Name]; taken {
+				if t.GetBuiltin() != nil && other.run != nil {
+					continue
+				}
+				return spec{}, bad("tools[%d]: another tool is already named %q", i, p.def.Name)
+			}
+			s.tools[p.def.Name] = p
+			s.defs = append(s.defs, p.def)
 		}
-		s.tools[parsed.def.Name] = parsed
-		s.defs = append(s.defs, parsed.def)
+	}
+	if s.usesComputer() {
+		limits := a.GetLimits()
+		if limits.GetMaxSteps() == 0 {
+			s.maxSteps = computerMaxSteps
+		}
+		if limits.GetTimeoutSeconds() == 0 {
+			s.timeout = computerTimeout
+		}
 	}
 	return s, nil
+}
+
+// usesComputer reports whether the agent can run commands or change files, which takes more steps
+// and time than answering.
+func (s spec) usesComputer() bool {
+	for _, t := range s.tools {
+		if t.needs != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// parseBuiltin makes the tools of one built-in, such as files, from the engine's toolbox.
+func parseBuiltin(t *agentosv1.ToolSpec, box *tools.Module, session *tools.Session) ([]tool, error) {
+	b := t.GetBuiltin()
+	if len(t.GetEffects()) > 0 || t.GetLimits() != nil {
+		return nil, fmt.Errorf("built-in %q already knows what it touches; effects and limits cannot be set on it", b.GetName())
+	}
+	made, err := box.Build(b.GetName(), b.GetSettingsJson(), session)
+	if err != nil {
+		return nil, err
+	}
+	return fromToolbox(made, t.GetRequiresApproval())
+}
+
+// parseMCP connects to an MCP server, or reuses the connection, and makes its tools for this run.
+func parseMCP(ctx context.Context, t *agentosv1.ToolSpec, box *tools.Module, session *tools.Session) ([]tool, error) {
+	m := t.GetMcp()
+	switch {
+	case !namePattern.MatchString(t.GetName()):
+		return nil, errors.New("an MCP server's name must be 1-64 letters, digits, - or _")
+	case len(t.GetEffects()) > 0 || t.GetLimits() != nil || t.GetParametersJson() != "":
+		return nil, fmt.Errorf("MCP server %q: effects, limits and parameters come from the server and cannot be set", t.GetName())
+	}
+	made, err := box.BuildMCP(ctx, tools.MCPServerFrom(t.GetName(), m), session)
+	if err != nil {
+		return nil, err
+	}
+	return fromToolbox(made, t.GetRequiresApproval())
+}
+
+// parseDriver lists a tool driver's tools and makes the ones the agent gets for this run.
+func parseDriver(ctx context.Context, t *agentosv1.ToolSpec, box *tools.Module, session *tools.Session) ([]tool, error) {
+	d := t.GetDriver()
+	switch {
+	case !namePattern.MatchString(t.GetName()):
+		return nil, errors.New("a tool driver's name must be 1-64 letters, digits, - or _")
+	case len(t.GetEffects()) > 0 || t.GetLimits() != nil || t.GetParametersJson() != "":
+		return nil, fmt.Errorf("tool driver %q: effects, limits and parameters come from the driver and cannot be set", t.GetName())
+	}
+	made, err := box.BuildDriver(ctx, tools.DriverChoice{Name: t.GetName(), UseOnlyTheseTools: d.GetUseOnlyTheseTools(),
+		NeverUseTheseTools: d.GetNeverUseTheseTools(), AskBeforeUsing: d.GetAskBeforeUsing()}, session)
+	if err != nil {
+		return nil, err
+	}
+	return fromToolbox(made, t.GetRequiresApproval())
+}
+
+// fromToolbox turns tools the engine runs, built-in or from an MCP server, into the agent's tools.
+func fromToolbox(made []tools.Tool, requiresApproval bool) ([]tool, error) {
+	parsed := make([]tool, 0, len(made))
+	for _, bt := range made {
+		schema, raw, err := compileSchema(bt.Parameters)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", bt.Name, err)
+		}
+		p := tool{
+			def:      models.ToolDef{Name: bt.Name, Description: bt.Description, Parameters: raw},
+			schema:   schema,
+			approval: bt.AsksFirst || requiresApproval,
+			asking:   bt.Asks,
+			needs:    bt.Needs,
+			timeout:  bt.Timeout,
+			run:      bt.Run,
+		}
+		if bt.Touches != "" {
+			p.touches = []string{bt.Touches}
+			if bt.Changes {
+				p.effects = []string{bt.Touches}
+			}
+		}
+		parsed = append(parsed, p)
+	}
+	return parsed, nil
+}
+
+// obey applies the owner's rules: a tool touching what the owner never allows is refused, and one
+// touching what the owner wants asked about asks first.
+func (t *tool) obey(policy tools.Policy) error {
+	touches := t.touches
+	if touches == nil {
+		touches = t.effects
+	}
+	if what := policy.Refused(touches); what != "" {
+		return fmt.Errorf("%q touches %s, which the owner does not allow (tools.permissions.never in nexalware.toml)", t.def.Name, what)
+	}
+	if policy.AsksFirst(touches) {
+		t.approval = true
+	}
+	return nil
 }
 
 // sensitive reports whether any of the agent's tools, or of the agents it uses, records actions.
 func (s spec) sensitive() bool {
 	for _, t := range s.tools {
-		if t.sensitive() || (t.agent != nil && t.agent.sensitive()) {
+		if t.sensitive() || t.needs != nil || (t.agent != nil && t.agent.sensitive()) {
 			return true
 		}
 	}
@@ -222,7 +368,7 @@ func (s *spec) applyLimits(l *agentosv1.AgentLimits) error {
 }
 
 // parseTool validates one tool: a function in the SDK, or another agent.
-func parseTool(t *agentosv1.ToolSpec, depth int) (tool, error) {
+func parseTool(ctx context.Context, t *agentosv1.ToolSpec, depth int, box *tools.Module, policy tools.Policy, session *tools.Session) (tool, error) {
 	switch {
 	case !namePattern.MatchString(t.GetName()):
 		return tool{}, errors.New("name must be 1-64 letters, digits, - or _")
@@ -231,9 +377,9 @@ func parseTool(t *agentosv1.ToolSpec, depth int) (tool, error) {
 	case t.GetDescription() == "" || len(t.GetDescription()) > maxDescription:
 		return tool{}, fmt.Errorf("description is required and must be at most %d bytes", maxDescription)
 	case t.GetAgent() != nil:
-		return parseAgentTool(t, depth)
+		return parseAgentTool(ctx, t, depth, box, policy, session)
 	case t.GetFunction() == nil:
-		return tool{}, errors.New("only function tools and agents are available so far")
+		return tool{}, errors.New("a tool must be a function, an agent or a built-in")
 	}
 	schema, raw, err := compileSchema(t.GetParametersJson())
 	if err != nil {
@@ -264,7 +410,7 @@ func parseTool(t *agentosv1.ToolSpec, depth int) (tool, error) {
 
 // parseAgentTool validates an agent used as a tool: it starts fresh with only its task, so it has no
 // memory, and approvals and limits belong on its own tools.
-func parseAgentTool(t *agentosv1.ToolSpec, depth int) (tool, error) {
+func parseAgentTool(ctx context.Context, t *agentosv1.ToolSpec, depth int, box *tools.Module, policy tools.Policy, session *tools.Session) (tool, error) {
 	switch {
 	case depth >= maxDepth:
 		return tool{}, fmt.Errorf("agents used as tools can be nested at most %d levels deep", maxDepth)
@@ -273,7 +419,7 @@ func parseAgentTool(t *agentosv1.ToolSpec, depth int) (tool, error) {
 	case t.GetAgent().GetMemory():
 		return tool{}, errors.New("an agent used as a tool starts fresh with only its task, so it cannot have memory")
 	}
-	child, err := parseSpecAt(t.GetAgent(), depth+1)
+	child, err := parseSpecAt(ctx, t.GetAgent(), depth+1, box, policy, session)
 	if err != nil {
 		return tool{}, fmt.Errorf("agent %q: %w", t.GetAgent().GetName(), err)
 	}
@@ -342,15 +488,18 @@ func compileSchema(text string) (*jsonschema.Schema, json.RawMessage, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.UseLoader(noLoader{})
-	if err := c.AddResource("tool.json", doc); err != nil {
+	if err := c.AddResource(schemaURL, doc); err != nil {
 		return nil, nil, errors.New("is not a valid schema")
 	}
-	schema, err := c.Compile("tool.json")
+	schema, err := c.Compile(schemaURL)
 	if err != nil {
 		return nil, nil, errors.New("is not a valid schema; references to other files or URLs are not allowed")
 	}
 	return schema, json.RawMessage(text), nil
 }
+
+// schemaURL names every tool schema, so errors never show the engine's own folder.
+const schemaURL = "urn:nexalware:tool"
 
 // noLoader refuses every external schema, so a tool schema cannot read files or the network.
 type noLoader struct{}
@@ -379,6 +528,9 @@ func (t tool) checkArguments(arguments string) (string, error) {
 // shortValidation keeps the first lines of a validation error, enough for the model to fix its call.
 func shortValidation(err *jsonschema.ValidationError) string {
 	text := err.Error()
+	if first, rest, ok := strings.Cut(text, "\n"); ok && strings.HasPrefix(first, "jsonschema validation failed") {
+		text = strings.TrimSpace(rest)
+	}
 	if len(text) > 500 {
 		text = text[:500]
 	}

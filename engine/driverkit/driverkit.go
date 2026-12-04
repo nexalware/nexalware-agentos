@@ -1,4 +1,5 @@
-// Package driverkit builds Nexalware AgentOS model drivers in Go.
+// Package driverkit builds Nexalware AgentOS drivers in Go: model drivers, which add models, and
+// tool drivers, which give agents tools.
 package driverkit
 
 import (

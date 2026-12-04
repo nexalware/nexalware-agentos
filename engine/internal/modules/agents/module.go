@@ -10,6 +10,7 @@ import (
 	"github.com/nexalware/agentos/engine/internal/modules/actions"
 	"github.com/nexalware/agentos/engine/internal/modules/memory"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine/internal/modules/tools"
 )
 
 const (
@@ -22,10 +23,10 @@ const (
 //
 // Fields:
 //
-//	MaxRuns: How many runs may be open at once; more are refused as busy, never slowed down.
+//	MaxRuns: How many agents may be open at once; more are refused as busy, never slowed down.
 //	Helpers: The most helpers any agent may run at once; 0 turns helpers off; unset leaves it to each agent.
 type Settings struct {
-	MaxRuns int  `toml:"max_runs"`
+	MaxRuns int  `toml:"most_agents_at_once"`
 	Helpers *int `toml:"helpers"`
 }
 
@@ -35,16 +36,18 @@ type Module struct {
 	service func() *models.Service
 	memory  *memory.Module
 	actions *actions.Module
+	toolbox *tools.Module
 	limit   atomic.Int64
 	helpers atomic.Int64
 	running atomic.Int64
 	log     atomic.Pointer[slog.Logger]
 }
 
-// NewModule creates the agents module on top of a models module, with optional memory and action log
-// modules; without an action log, sensitive tools are refused.
-func NewModule(m *models.Module, mem *memory.Module, log *actions.Module) *Module {
-	a := &Module{service: m.Service, memory: mem, actions: log}
+// NewModule creates the agents module on top of a models module, with optional memory, action log and
+// toolbox modules; without an action log, sensitive tools are refused, and without a toolbox the
+// owner's rules are the defaults.
+func NewModule(m *models.Module, mem *memory.Module, log *actions.Module, box *tools.Module) *Module {
+	a := &Module{service: m.Service, memory: mem, actions: log, toolbox: box}
 	a.limit.Store(defaultMaxRuns)
 	a.helpers.Store(-1)
 	a.log.Store(slog.New(slog.DiscardHandler))
@@ -54,6 +57,11 @@ func NewModule(m *models.Module, mem *memory.Module, log *actions.Module) *Modul
 // Name returns "agents", which is also its nexalware.toml section.
 func (m *Module) Name() string {
 	return moduleName
+}
+
+// Renamed lists the [agents] settings that got plainer names.
+func (m *Module) Renamed() map[string]string {
+	return map[string]string{"max_runs": "most_agents_at_once"}
 }
 
 // Settings returns an empty [agents] section to decode into.
@@ -74,7 +82,7 @@ func (m *Module) Reload(env kernel.Env) error {
 		limit = s.MaxRuns
 	}
 	if limit < 1 || limit > maxMaxRuns {
-		return fmt.Errorf("agents.max_runs must be between 1 and %d", maxMaxRuns)
+		return fmt.Errorf("agents.most_agents_at_once must be between 1 and %d", maxMaxRuns)
 	}
 	helpers := -1
 	if s != nil && s.Helpers != nil {

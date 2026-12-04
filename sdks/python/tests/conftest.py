@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
+import shutil
+import socket
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -131,9 +134,50 @@ def _content(message: dict[str, object]) -> str:
     return "".join(str(part.get("text", "")) for part in content)
 
 
+def free_port() -> int:
+    """Return a port on this computer that nobody uses now."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port: int = s.getsockname()[1]
+        return port
+
+
+ENGINE_SOURCE = Path(__file__).resolve().parents[3] / "engine"
+"""The engine's Go source, where the test tool driver is built from."""
+
+
+def tool_driver(folder: Path) -> str:
+    """Build the engine's test tool driver, made with the Go driver kit, and return its path.
+
+    Returns:
+        The program's path, or an empty string when Go is not installed.
+    """
+    go = shutil.which("go")
+    if go is None:
+        return ""
+    program = folder / ("weather.exe" if os.name == "nt" else "weather")
+    subprocess.run(
+        [
+            go,
+            "build",
+            "-o",
+            str(program),
+            "github.com/nexalware/agentos/engine/internal/driverhost/testtooldriver",
+        ],
+        cwd=ENGINE_SOURCE,
+        check=True,
+        capture_output=True,
+    )
+    return str(program)
+
+
 @pytest.fixture(scope="session")
 def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
     project = tmp_path_factory.mktemp("project")
+    weather = tool_driver(project)
+    drivers = (
+        f'[drivers.weather]\nkind = "tool"\ncommand = [{json.dumps(weather)}]\n' if weather else ""
+    )
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOpenAI)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     (project / "nexalware.toml").write_text(
@@ -143,8 +187,11 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
         'api_key_env = "FAKE_KEY"\n'
         "[models.voices.host]\n"
         'use = [{ voice = "shimmer", model = "fake/tts-hd" }, { voice = "nova" }]\n'
+        "[tools.mcp]\n"
+        f'sign_in_return_address = "http://127.0.0.1:{free_port()}/signed-in"\n' + drivers
     )
-    (project / ".env").write_text("FAKE_KEY=test\n")
+    key = base64.b64encode(os.urandom(32)).decode()
+    (project / ".env").write_text(f"FAKE_KEY=test\nNEXALWARE_SECRETS_KEY={key}\n")
     previous = Path.cwd()
     os.chdir(project)
     connection = Engine()

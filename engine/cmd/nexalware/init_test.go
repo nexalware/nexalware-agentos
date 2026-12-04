@@ -6,12 +6,19 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/agentos/engine/internal/dotenv"
 	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/agentos/engine/internal/modules/agents"
+	"github.com/nexalware/agentos/engine/internal/modules/memory"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine/internal/modules/tools"
 	"github.com/nexalware/agentos/engine/internal/termui"
 )
 
@@ -32,7 +39,7 @@ func TestWriteEnvCreatesEveryOptionalSetting(t *testing.T) {
 	if !strings.Contains(string(content), "leave the others empty") {
 		t.Error("the optional-provider explanation is missing")
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want owner-only", info.Mode().Perm())
 	}
 }
@@ -98,11 +105,71 @@ func TestSettingsFileChangesNothingUntilEdited(t *testing.T) {
 func TestSettingsLinesWorkWhenUncommented(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nexalware.toml")
 	edited := strings.NewReplacer("# timeout_seconds = 60", "timeout_seconds = 90",
-		"# ollama_auto_pull = false", "ollama_auto_pull = true", "# max_runs = 256", "max_runs = 10").Replace(settingsTemplate)
+		"# download_missing_ollama_models = false", "download_missing_ollama_models = true",
+		"# most_agents_at_once = 256", "most_agents_at_once = 10").Replace(settingsTemplate)
 	os.WriteFile(path, []byte(edited), 0o644)
 	cfg, err := resolveModels(path, func(string) string { return "" })
 	if err != nil || cfg.Timeout.Seconds() != 90 || !cfg.OllamaAutoPull {
 		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+}
+
+func TestEverySettingInTheFileIsKnown(t *testing.T) {
+	var lines []string
+	example, on := false, 0
+	setting := regexp.MustCompile(`^# [a-z_]+ = `)
+	for _, line := range strings.Split(settingsTemplate, "\n") {
+		switch {
+		case strings.HasPrefix(line, "# ["):
+			example = true
+		case strings.TrimSpace(line) == "":
+			example = false
+		case !example && setting.MatchString(line):
+			line = strings.TrimPrefix(line, "# ")
+			on++
+		}
+		lines = append(lines, line)
+	}
+	path := filepath.Join(t.TempDir(), "nexalware.toml")
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
+	if _, err := kernel.ReadSettings(kernel.Files{Config: path}, append([]kernel.Module{models.NewModule()}, otherModules()...)); err != nil {
+		t.Fatalf("with every setting on: %v", err)
+	}
+	if on < 20 {
+		t.Fatalf("only %d settings were turned on", on)
+	}
+}
+
+func TestOldSettingNamesStillWork(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nexalware.toml")
+	os.WriteFile(path, []byte("[models]\nollama_auto_pull = true\ncircuit_failure_threshold = 7\n"+
+		"[[models.chat]]\nmodel = \"ollama/qwen3:8b\"\ntier = \"small\"\n[agents]\nmax_runs = 3\n[memory]\nurl_env = \"DB\"\n"), 0o644)
+	modules := append([]kernel.Module{models.NewModule()}, otherModules()...)
+	snap, err := kernel.ReadSettings(kernel.Files{Config: path}, modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := snap.Section("models").(*models.Settings)
+	if !m.OllamaAutoPull || m.FailureThreshold != 7 || len(m.Chat) != 1 {
+		t.Errorf("models = %+v", m)
+	}
+	if got := snap.Section("agents").(*agents.Settings).MaxRuns; got != 3 {
+		t.Errorf("most_agents_at_once = %d", got)
+	}
+	if got := snap.Section("memory").(*memory.Settings).URLEnv; got != "DB" {
+		t.Errorf("database_address_in_env = %q", got)
+	}
+	notes := strings.Join(snap.Renamed, "\n")
+	for _, want := range []string{"models.ollama_auto_pull is now called models.download_missing_ollama_models",
+		"agents.max_runs is now called agents.most_agents_at_once", "memory.url_env is now called memory.database_address_in_env"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes lack %q:\n%s", want, notes)
+		}
+	}
+
+	os.WriteFile(path, []byte("[agents]\nmax_runs = 3\nmost_agents_at_once = 4\n"), 0o644)
+	if _, err := kernel.ReadSettings(kernel.Files{Config: path}, modules); err == nil || !strings.Contains(err.Error(), "keep only most_agents_at_once") {
+		t.Errorf("both names: %v", err)
 	}
 }
 
@@ -166,6 +233,8 @@ func TestInitExplainsEachStepInPlainWords(t *testing.T) {
 		"Let's set up AgentOS in this folder",
 		"✓  Created .env  your API keys",
 		"✓  Created nexalware.toml",
+		"✓  Created AGENTOS.md  your guide",
+		"The full guide is in AGENTOS.md",
 		"✓  Updated .gitignore  .env and .nexalware/ will never be committed",
 		"✓  Engine started  running in the background, using Groq",
 		"What you can build",
@@ -189,7 +258,7 @@ func TestInitExplainsEachStepInPlainWords(t *testing.T) {
 			t.Errorf("the second run does not say %q:\n%s", want, again)
 		}
 	}
-	if strings.Contains(again, "Engine started") || strings.Contains(again, ".gitignore") {
+	if strings.Contains(again, "Engine started") || strings.Contains(again, ".gitignore") || strings.Contains(again, "Created AGENTOS.md") {
 		t.Errorf("the second run repeated finished work:\n%s", again)
 	}
 
@@ -199,4 +268,65 @@ func TestInitExplainsEachStepInPlainWords(t *testing.T) {
 		!strings.Contains(screen.String(), "nexalware agentos engine logs") {
 		t.Errorf("err = %v, screen:\n%s", err, screen.String())
 	}
+}
+
+func TestTheGuideIsWrittenOnceAndNeverOverwritten(t *testing.T) {
+	t.Chdir(t.TempDir())
+	created, err := writeGuide(guidePath)
+	if err != nil || !created {
+		t.Fatalf("created = %v, %v", created, err)
+	}
+	content, _ := os.ReadFile(guidePath)
+	for _, want := range []string{"nexalware agentos models check", "toolbox.files", "ask_in_terminal", "[tools.permissions]", "Never."} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("the guide does not mention %q", want)
+		}
+	}
+	if err := os.WriteFile(guidePath, []byte("my own notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := writeGuide(guidePath); err != nil || created {
+		t.Fatalf("second write: %v, %v", created, err)
+	}
+	if kept, _ := os.ReadFile(guidePath); string(kept) != "my own notes" {
+		t.Error("the guide overwrote the user's file")
+	}
+}
+
+func TestInitMakesTheSecretsKeyOnceAndFillsAnEmptyOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if _, _, err := writeEnv(path); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := dotenv.Parse(strings.NewReader(readFile(t, path)))
+	key := first[tools.SecretsKeyName]
+	if len(key) < 40 {
+		t.Fatalf("key = %q", key)
+	}
+	if added, _, err := writeEnv(path); err != nil || len(added) != 0 {
+		t.Fatalf("a second run added %v, %v", added, err)
+	}
+	again, _ := dotenv.Parse(strings.NewReader(readFile(t, path)))
+	if again[tools.SecretsKeyName] != key {
+		t.Error("the key changed")
+	}
+	if err := os.WriteFile(path, []byte("GROQ_API_KEY=abc\n"+tools.SecretsKeyName+"=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	added, _, err := writeEnv(path)
+	filled, _ := dotenv.Parse(strings.NewReader(readFile(t, path)))
+	if err != nil || !slices.Contains(added, tools.SecretsKeyName) || len(filled[tools.SecretsKeyName]) < 40 || filled["GROQ_API_KEY"] != "abc" ||
+		strings.Count(readFile(t, path), tools.SecretsKeyName+"=") != 1 {
+		t.Errorf("an empty key: added %v, %v:\n%s", added, err, readFile(t, path))
+	}
+}
+
+// readFile reads a file as text.
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }

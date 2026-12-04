@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,6 +126,61 @@ context_window = 1000
 	}
 	if _, err := base.WithOwner(nil, []Unavailable{{Model: "nope"}}); err == nil {
 		t.Error("a bad unavailable name was accepted")
+	}
+}
+
+// scriptedChat answers each step from a script: a reply starting with "$ " runs that command, any other is the answer.
+func scriptedChat(script []string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role string `json:"role"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		step := 0
+		for _, m := range body.Messages {
+			if m.Role == "assistant" {
+				step++
+			}
+		}
+		reply := script[min(step, len(script)-1)]
+		message := map[string]any{"role": "assistant", "content": reply}
+		if command, ok := strings.CutPrefix(reply, "$ "); ok {
+			args, _ := json.Marshal(map[string]string{"command": command})
+			message["content"] = ""
+			message["tool_calls"] = []map[string]any{{"id": fmt.Sprint("c", step), "type": "function",
+				"function": map[string]string{"name": "run_command", "arguments": string(args)}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "x", "model": "m",
+			"choices": []map[string]any{{"message": message, "finish_reason": "stop"}},
+			"usage":   map[string]int{"prompt_tokens": 5, "completion_tokens": 5},
+		})
+	}
+}
+
+func TestTheCommandsProbeNeedsRecoveryAndRealOutput(t *testing.T) {
+	cases := map[string]struct {
+		script []string
+		fails  string
+	}{
+		"recovers":       {script: []string{"$ python --version", "$ python3 --version", "Python 3.12.4 is installed."}},
+		"right at once":  {script: []string{"$ python3 --version", "You have Python 3.12.4."}},
+		"guesses":        {script: []string{"Probably Python 3.11."}, fails: "without running a command"},
+		"repeats":        {script: []string{"$ python --version", "$ python --version"}, fails: "same command twice"},
+		"ignores output": {script: []string{"$ python3 --version", "Python 3.11 is installed."}, fails: "from the command's output"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(scriptedChat(c.script))
+			defer server.Close()
+			cfg := ProviderConfig{Name: "groq", Kind: "groq", BaseURL: server.URL, APIKey: "k", MaxTokensField: "max_tokens"}
+			err := ProbeCommands(t.Context(), cfg, server.Client(), "groq/m")
+			if c.fails == "" && err != nil || c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {
+				t.Fatalf("err = %v, want %q", err, c.fails)
+			}
+		})
 	}
 }
 

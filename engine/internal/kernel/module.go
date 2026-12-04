@@ -30,6 +30,12 @@ type Settler interface {
 	Settled() bool
 }
 
+// Renamer is a module whose settings got plainer names. Renamed maps each old name in its section
+// to the new one; the old names keep working, and the engine logs one line naming the new one.
+type Renamer interface {
+	Renamed() map[string]string
+}
+
 // DriverUser is a module that serves drivers of some kinds, as models serves "model" drivers.
 type DriverUser interface {
 	DriverKinds() []string

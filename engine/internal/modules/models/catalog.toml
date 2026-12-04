@@ -23,6 +23,8 @@
 # features: abilities proven by live tests (`make live` in engine/), never assumed:
 #   tools    calls tools reliably: one call, several at once, a failing tool, streamed
 #   helpers  also splits work and leads helper agents well
+#   commands runs commands well: reads each result and tries another way when one fails
+#            (the practice task of `models check`, passed 3 times in a row)
 # price: USD per million tokens, from each provider's pricing page on 2026-12-03.
 #   cache_read and cache_write default to the input price. long_prompt_over and long
 #   give the prices for prompts with more input tokens than that. A model without a
@@ -37,8 +39,8 @@ tier = "frontier"
 context_window = 1_000_000
 inputs = ["text", "image"]
 max_output_tokens = 128_000
-features = ["tools", "helpers"]
-price = { input = 4, output = 20, cache_read = 0.20, cache_write = 5 }
+features = ["tools", "helpers", "web_search", "commands"]
+price = { input = 4, output = 20, cache_read = 0.20, cache_write = 5, web_search = 10 }
 
 [[chat]]
 model = "anthropic/claude-fable-5-2"
@@ -46,8 +48,8 @@ tier = "frontier"
 context_window = 1_000_000
 inputs = ["text", "image"]
 max_output_tokens = 128_000
-features = ["tools", "helpers"]
-price = { input = 8, output = 40, cache_read = 0.20, cache_write = 10 }
+features = ["tools", "helpers", "web_search", "commands"]
+price = { input = 8, output = 40, cache_read = 0.20, cache_write = 10, web_search = 10 }
 
 # ---------------------------------------------------------------- chat: standard
 # Reads images (tested 2026-12-01). Groq refuses images smaller than 32x32 pixels,
@@ -71,7 +73,7 @@ context_window = 131_072
 inputs = ["text"]
 max_output_tokens = 65_536
 stop_sequences = false
-features = ["tools", "helpers"]
+features = ["tools", "helpers", "commands"]
 price = { input = 0.33, output = 0.71, cache_read = 0.17 }
 
 [[chat]]
@@ -80,8 +82,8 @@ tier = "standard"
 context_window = 1_000_000
 inputs = ["text", "image"]
 max_output_tokens = 128_000
-features = ["tools", "helpers"]
-price = { input = 2, output = 10, cache_read = 0.10, cache_write = 2.50 }
+features = ["tools", "helpers", "web_search", "commands"]
+price = { input = 2, output = 10, cache_read = 0.10, cache_write = 2.50, web_search = 10 }
 
 
 # ---------------------------------------------------------------- chat: small
@@ -110,8 +112,8 @@ tier = "small"
 context_window = 1_000_000
 inputs = ["text", "image"]
 max_output_tokens = 128_000
-features = ["tools", "helpers"]
-price = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125, long_prompt_over = 100_000, long = { input = 0.50, output = 2.50, cache_read = 0.05, cache_write = 0.625 } }
+features = ["tools", "helpers", "web_search", "commands"]
+price = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125, long_prompt_over = 100_000, long = { input = 0.50, output = 2.50, cache_read = 0.05, cache_write = 0.625 }, web_search = 10 }
 
 # OpenAI: add entries once OPENAI_API_KEY is set; `make models-check` lists the
 # model names your key can use.

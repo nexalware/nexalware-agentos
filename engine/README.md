@@ -1,9 +1,11 @@
 # Nexalware AgentOS engine
 
 **Language:** Go 1.27, no C dependencies
-**Status:** v0.1: models module (chat, streaming, tiers, fallback, circuit breakers, images) over the AgentOS protocol
+**Status:** 0.2 preview: models (chat, streaming, tiers, fallback, circuit breakers, images, voice), agents (tools, helpers, teams, limits), memory, the action log and approvals, the built-in toolbox, and MCP servers with sign-in, over the AgentOS protocol
 
-The engine is the kernel of Nexalware AgentOS: one program that holds all of its logic and runs on the developer's own machine, server or edge device. SDKs in Python, TypeScript and Go are thin clients of it ([ADR 0003](../docs/adr/0003-go-engine-and-thin-sdks.md)). This version contains the models module; agents, tools, workflows, memory and channels follow.
+The engine is the kernel of Nexalware AgentOS: one program that holds all of its logic and runs on the developer's own machine, server or edge device. SDKs in Python, TypeScript and Go are thin clients of it ([ADR 0003](../docs/adr/0003-go-engine-and-thin-sdks.md)). This version contains the models, agents, memory, actions and tools modules; workflows and agent-to-agent (A2A) follow.
+
+**Website:** [nexalware.com/agentos](https://www.nexalware.com/agentos) · **Documentation:** [docs.nexalware.com](https://docs.nexalware.com/docs)
 
 ## Quick start
 
@@ -60,7 +62,7 @@ There are two settings files:
 | In git | Never; `nexalware agentos init` adds it to `.gitignore` | Yes, so the whole team shares it |
 | Needed | Yes, for at least one provider | No; every setting has a default |
 
-`nexalware agentos init` creates `nexalware.toml` with every setting commented out at its default. With no `nexalware.toml`, or one with nothing changed, the engine enables every built-in provider whose key is in the environment. A `nexalware.toml` (see `-config`) sets everything explicitly:
+`nexalware agentos init` creates `nexalware.toml` with every setting commented out at its default, the settings people change most first. Settings renamed to plainer words in 0.2.0a2 still work under their old names (`stream_max_seconds`, `circuit_failure_threshold`, `circuit_open_seconds`, `ollama_auto_pull`, `max_runs`, `url_env`); the engine log names the new one. With no `nexalware.toml`, or one with nothing changed, the engine enables every built-in provider whose key is in the environment. A `nexalware.toml` (see `-config`) sets everything explicitly:
 
 ```toml
 [engine]
@@ -69,12 +71,12 @@ listen = "unix:.nexalware/engine.sock"        # or "tcp:127.0.0.1:7233"; other h
 [models]
 timeout_seconds = 60                     # whole request, shared by every fallback
 attempt_timeout_seconds = 30             # each attempt but the last
-stream_max_seconds = 600                 # a streamed reply after its first text
-circuit_failure_threshold = 5
-circuit_open_seconds = 30
+longest_reply_seconds = 600              # a streamed reply after its first words
+skip_provider_after_failures = 5         # failures in a row before a provider is skipped
+skip_provider_for_seconds = 30           # and for how long
 fallback_models = []                     # empty: the catalog chooses
 catalog = ""                             # empty: the built-in catalog
-ollama_auto_pull = false                 # true: the engine downloads missing catalog Ollama models itself
+download_missing_ollama_models = false   # true: the engine downloads missing catalog Ollama models itself
 
 [models.providers.groq]                  # built-in kinds: openai, groq, anthropic, ollama
 api_key_env = "GROQ_API_KEY"
@@ -87,28 +89,54 @@ api_key_env = "ACME_VLLM_KEY"
 
 Keys are read only from the environment, or from the file named by `<NAME>_FILE`, never from `nexalware.toml`. A key is never sent over plain HTTP except to this machine.
 
+The `[tools]` section is the owner's last word over every tool agents use, built-in or the developer's own ([ADR 0008](../docs/adr/0008-built-in-tools-and-permissions.md)):
+
+```toml
+[tools.permissions]
+ask_first = ["screen", "clipboard", "money", "messages"]   # tools touching these ask the approver first (the default)
+never = []                                                # tools touching these are refused before a run, e.g. ["mcp"]
+agents_can_only_use = ["~/projects"]                      # agents never read or change files outside these, even with a yes
+
+[tools.mcp]
+allowed = true                                            # false turns MCP servers off on this machine
+sign_in_return_address = ""                               # where the browser comes back after signing in; empty: http://127.0.0.1:47619/nexalware/signed-in
+```
+
+What a tool touches is one of `files`, `network`, `screen`, `clipboard`, `commands`, `money`, `messages` and `mcp`. Sign-ins to MCP servers are kept encrypted in `.nexalware/sign-ins` with `NEXALWARE_SECRETS_KEY` from `.env`, which `init` creates ([ADR 0010](../docs/adr/0010-mcp-servers.md)).
+
 ## Drivers
 
-A driver is a separate program, in any language, that adds models the engine has no built-in provider for, such as a company's own model server. The engine starts it, talks to it over gRPC on a private Unix socket, and restarts it if it crashes. Drivers are declared in `nexalware.toml`:
+A driver is a separate program, in any language, that the engine starts, talks to over gRPC on a private Unix socket, and restarts if it crashes. There are two kinds:
+- a **model driver** adds models the engine has no built-in provider for, such as a company's own model server;
+- a **tool driver** gives agents tools, written once and used from every SDK.
+
+Drivers are declared in `nexalware.toml`:
 
 ```toml
 [drivers.acme-llm]
-kind = "model"                           # the only kind for now
+kind = "model"                           # model or tool
 command = ["./drivers/acme-llm"]         # relative to nexalware.toml; you install it, the engine never downloads drivers
 secrets = ["ACME_API_KEY"]               # the only variables from the environment or .env it receives
+
+[drivers.weather]
+kind = "tool"
+command = ["./drivers/weather"]
+secrets = ["WEATHER_API_KEY"]
 ```
 
-- **Models:** the driver lists its models when it starts. They are called `<driver>/<model>`, e.g. `acme-llm/large`, and join routing like any provider: tier aliases, fallback, circuit breakers, rate-limit pauses and usage records all work. A model the catalog file already lists keeps the catalog's entry.
+- **Tools:** an agent names a tool driver (in Python, `Agent(tools=[Driver("weather")])`), and the engine lists its tools at the start of each run. The model sees them as `<driver>__<tool>`, e.g. `weather__forecast`. Each tool says what it touches (files, network, screen, clipboard, commands, money or messages) and whether it changes something, so the owner's `[tools.permissions]` rules apply, calls that change something are written to the action log, and a tool can ask first. The agent can choose tools with `use_only_these_tools` and `never_use_these_tools`, and make more ask with `ask_before_using`. A run waits up to 20 seconds for a driver that is still starting.
+- **Models:** a model driver lists its models when it starts. They are called `<driver>/<model>`, e.g. `acme-llm/large`, and join routing like any provider: tier aliases, fallback, circuit breakers, rate-limit pauses and usage records all work. A model the catalog file already lists keeps the catalog's entry.
 - **Clean environment:** the driver receives only its listed `secrets` and `NEXALWARE_DRIVER_SOCKET`, the socket it must listen on. It never receives the engine token or other keys. The socket's directory is readable only by you.
-- **Supervision:** the engine checks the driver every 5 seconds. If it exits or misses 3 checks, its models are skipped and it is restarted after 1, 2, 4… up to 60 seconds. Each change is logged once. A driver that speaks another protocol version or reports another kind is stopped, not restarted; save `nexalware.toml` to try again.
+- **Supervision:** the engine checks the driver every 5 seconds. If it exits or misses 3 checks, its models are skipped (and its tools fail with a plain message) and it is restarted after 1, 2, 4… up to 60 seconds. Each change is logged once. A driver that speaks another protocol version or reports another kind is stopped, not restarted; save `nexalware.toml` to try again.
 - **Trust:** a driver runs with your permissions, like any program you install. The engine limits its secrets but not its network or file access. Install only drivers you trust.
 - **Status:** `nexalware agentos engine status` shows each driver's state, version and restarts.
 
 The protocol is in [`proto/nexalware/agentos/driver/v1/driver.proto`](../proto/nexalware/agentos/driver/v1/driver.proto). A driver:
 - listens on the Unix socket named by `NEXALWARE_DRIVER_SOCKET`
 - exits when its standard input closes, so it never outlives the engine
-- reports errors with gRPC codes: `INVALID_ARGUMENT` for a refused request, `UNAUTHENTICATED` for a bad key, `NOT_FOUND` for an unknown model, `RESOURCE_EXHAUSTED` for a rate limit (optionally with a `retry-after` trailer in seconds), `UNIMPLEMENTED` for an optional call it does not offer, and `UNAVAILABLE` or `DEADLINE_EXCEEDED` for an outage
+- a model driver reports errors with gRPC codes: `INVALID_ARGUMENT` for a refused request, `UNAUTHENTICATED` for a bad key, `NOT_FOUND` for an unknown model, `RESOURCE_EXHAUSTED` for a rate limit (optionally with a `retry-after` trailer in seconds), `UNIMPLEMENTED` for an optional call it does not offer, and `UNAVAILABLE` or `DEADLINE_EXCEEDED` for an outage
 - sends streamed text as pieces, then the finished reply last; text in the finished reply counts as one more piece
+- a tool driver answers `ListTools` and `CallTool`; a call that did not work is a result with `failed = true` and a reason the model can act on, and a tool it does not list is `NOT_FOUND`
 
 ### Writing a driver
 
@@ -116,13 +144,35 @@ The Go driver kit, `github.com/nexalware/agentos/engine/driverkit`, does the han
 
 ```bash
 nexalware agentos driver new acme-llm -kind model     # a working project that serves an echo model
-cd acme-llm && go mod tidy && go build -o acme-llm .
+cd acme-llm && go mod tidy && go build -o acme-llm .     # on Windows: -o acme-llm.exe
 nexalware agentos driver test -- ./acme-llm           # start it as the engine would and check it
 ```
 
-`driver test` checks the handshake, health, the model list, chat, streaming, an unknown model, a cancelled stream, voice and shutdown. Give it the driver's secrets with `-secret NAME`. Chat and voice checks make a few small calls to the driver's models, so a driver for a paid API costs a little to test. Drivers in other languages pass the same checks by implementing the protocol directly.
+A tool driver is one type with `Tools` and `Call`:
 
-The kit passes on only the messages of its own errors (`driverkit.Rejected`, `RateLimited` and so on), because callers see them. Any other error is reported as an outage without its text, since it may contain a key or an address.
+```bash
+nexalware agentos driver new weather -kind tool       # a working project with one tool
+cd weather && go mod tidy && go build -o weather .        # on Windows: -o weather.exe
+nexalware agentos driver test -kind tool -- ./weather
+```
+
+```go
+func (driver) Tools(context.Context) ([]driverkit.Tool, error) {
+	return []driverkit.Tool{{Name: "forecast", Description: "Today's weather in a city.",
+		Parameters: `{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`,
+		Touches: driverkit.TouchesNetwork}}, nil
+}
+
+func (driver) Call(ctx context.Context, call driverkit.Call) (string, error) {
+	return "31°C and sunny", nil
+}
+```
+
+`call.Arguments` are already checked against `Parameters`; `call.User` is the user the agent works for, and `call.CallID` is the same for every try of one call.
+
+For a model driver, `driver test` checks the handshake, health, the model list, chat, streaming, an unknown model, a cancelled stream, voice and shutdown. For a tool driver it checks the tool list, an unknown tool, and one call of a tool that changes and touches nothing, so it never sends messages or spends money. Give it the driver's secrets with `-secret NAME`. Chat and voice checks make a few small calls to the driver's models, so a driver for a paid API costs a little to test. Drivers in other languages pass the same checks by implementing the protocol directly.
+
+The kit passes on only the messages of its own errors (`driverkit.Rejected`, `RateLimited` and so on, and `driverkit.Failed` for tools), because callers and models see them. Any other error is reported as an outage without its text, since it may contain a key or an address.
 
 ## Behaviour
 
@@ -132,11 +182,11 @@ How the models module behaves:
 - **Fallback:** same tier only unless `allow_downgrade`; skips models that cannot take the request (images, image size, stop sequences, output length, context).
 - **Limits:** one deadline per request, a cap per attempt, circuit breakers per provider, rate-limit pauses per model with Retry-After.
 - **Streaming:** fallback only before the first text; afterwards a failure ends the stream. Cancelling the call closes the provider connection.
-- **Agents:** `RunAgent` runs a model that calls tools in a loop until it can answer. The SDK sends the agent and the user's message; the engine streams the agent's words, asks the SDK to run each tool call (after checking its arguments against the tool's JSON Schema, so bad calls never reach your code), and ends with the answer, steps, tokens and cost. Limits are enforced by the engine: `max_steps` (default 8; the last step asks for an answer with what it has), `timeout_seconds` (default 120), `max_cost_usd`, and 30 seconds per tool call. Every step can fall back to another tool-capable model with the full history. Runs share nothing but the models service: each has its own goroutines, a client that is slow or stops reading holds up only its own run, and at most `[agents] max_runs` (default 256) run at once; more are refused as busy rather than slowed down.
+- **Agents:** `RunAgent` runs a model that calls tools in a loop until it can answer. The SDK sends the agent and the user's message; the engine streams the agent's words, asks the SDK to run each tool call (after checking its arguments against the tool's JSON Schema, so bad calls never reach your code), and ends with the answer, steps, tokens and cost. Limits are enforced by the engine: `max_steps` (default 8; the last step asks for an answer with what it has), `timeout_seconds` (default 120), `max_cost_usd`, and 30 seconds per tool call. Every step can fall back to another tool-capable model with the full history. Runs share nothing but the models service: each has its own goroutines, a client that is slow or stops reading holds up only its own run, and at most `[agents] most_agents_at_once` (default 256) run at once; more are refused as busy rather than slowed down.
 - **Helpers:** an agent whose model leads helpers well gets four built-in tools (`start_helper`, `next_result`, `list_helpers`, `cancel_helper`) and splits big tasks among helpers that run at the same time. Each helper starts fresh with only its part, a subset of the agent's tools and the agent's model or a cheaper tier, and shares the run's time, budget, approver and action limits. At most `helpers` work at once (the agent's setting, capped by `[agents] helpers` in `nexalware.toml`; `0` turns helpers off for every agent), and none is left running when the agent ends. `RunCompleted.helpers` gives each one's task, outcome, time and cost.
 - **Memory:** agents with memory keep each conversation (thread) in the store the owner picks in `[memory]`: a private SQLite file by default, Postgres, or none. `ForgetThread` deletes a conversation.
 - **Voice:** `Transcribe` (speech to text, at most 25 MiB; the bytes must match the declared type) and `Speak` (text to speech, 1 to 4000 characters). `nexalware/transcribe` and `nexalware/speech` pick the best usable catalog model. `voices` lists voices in order of preference, e.g. Groq's `diana` then OpenAI's `nova`; each model uses the first it offers, and a model with none of them is skipped, so the reply never changes to a voice the caller did not choose. Voices named in `[models.voices.<name>]` can be used by name. With `labels.thread` set, a conversation that had to switch voice keeps the new one until it has been idle for an hour. OpenAI, Groq and OpenAI-compatible providers offer audio; Anthropic and Ollama do not.
-- **Ollama models:** nothing is downloaded unless you ask, because servers and boards may not have the space. Install Ollama with `nexalware agentos ollama install` and download models with `nexalware agentos ollama pull`. The engine checks every minute (every 10 seconds while a model is missing) which catalog Ollama models are installed. Missing ones are skipped, so requests fall back at once, and a model is used within seconds of being downloaded. While Ollama is down, all its models are skipped and it is checked again after 5, 15, 30, then every 60 seconds. Each change is logged once. A server that should download models by itself can set `ollama_auto_pull = true`.
+- **Ollama models:** nothing is downloaded unless you ask, because servers and boards may not have the space. Install Ollama with `nexalware agentos ollama install` and download models with `nexalware agentos ollama pull`. The engine checks every minute (every 10 seconds while a model is missing) which catalog Ollama models are installed. Missing ones are skipped, so requests fall back at once, and a model is used within seconds of being downloaded. While Ollama is down, all its models are skipped and it is checked again after 5, 15, 30, then every 60 seconds. Each change is logged once. A server that should download models by itself can set `download_missing_ollama_models = true`.
 - **Waiting:** a rate-limit error carries a `RetryInfo` detail and ends with "try again in 40s", including when every model was skipped because it is paused.
 - **Usage:** one JSON log line per provider attempt (`"msg":"usage"`), failed and cancelled ones included, never with message content, text or audio. `operation` is `chat`, `transcription` (with `audio_seconds`) or `speech` (with `voice` and `input_characters`).
 - **Errors:** gRPC statuses carrying `google.rpc.ErrorInfo` with the error code (e.g. `upstream_rate_limited`) and domain `nexalware.com`.
@@ -179,9 +229,15 @@ The engine is a small kernel running modules ([ADR 0005](../docs/adr/0005-kernel
 | `engine.go` | The public `engine` package: embed the engine in a Go program |
 | `cmd/nexalware-engine` | The engine program: flags, then `engine.New` and `Run` |
 | `examples/embedded` | A program that embeds the engine and asks it one question |
-| `cmd/nexalware` | Command-line client: `init`, `engine`, `chat`, `run`, `transcribe`, `speak`, `models`, `models check`, `ollama`, `conformance`, `driver` |
+| `cmd/nexalware` | Command-line client: `init`, `engine`, `chat`, `run`, `transcribe`, `speak`, `voices`, `models`, `models check`, `actions`, `approvals`, `mcp`, `searxng`, `ollama`, `conformance`, `driver` |
 | `internal/kernel` | Starts drivers, then modules in order, and stops them in reverse; settings, the `[drivers]` manifest and hot reload; assembles the protocol from module methods; `Hello` and `Status` |
 | `internal/modules/models` | The models module: providers, model drivers, catalog, images and audio, health, router, runner, Ollama supervisor, its `[models]` settings and protocol methods |
+| `internal/modules/agents` | The agents module: the tool loop, helpers, teams, limits, approvals during a run |
+| `internal/modules/memory` | Conversations kept per thread in SQLite, Postgres or nowhere, and its `[memory]` settings |
+| `internal/modules/actions` | The action log of sensitive tool calls and their outcomes |
+| `internal/modules/tools` | The toolbox: built-in tools (terminal, files, screen, clipboard, web, mouse and keyboard), sandboxes, MCP servers, sign-ins, and the owner's `[tools]` rules |
+| `internal/mcp` | The MCP client: programs on this computer (stdio) and servers on the internet (Streamable HTTP) |
+| `internal/oauth` | Signing in to MCP servers: discovery, registration, PKCE, tokens; a fake sign-in service in `oauthtest/` |
 | `internal/driverhost` | Starts drivers in a clean environment, handshakes, health checks and restarts; a test driver in `testdriver/` |
 | `driverkit` | The public Go driver kit, versioned with the driver protocol |
 | `internal/drivercheck` | The checks behind `nexalware agentos driver test` |

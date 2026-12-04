@@ -29,18 +29,58 @@ jobs:
           cache-dependency-path: |
             engine/go.sum
             engine/tools/go.sum
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap poppler-utils
       - run: make check
       - run: make build
 
-  python:
-    name: Python SDK (${{ matrix.python }})
-    runs-on: ubuntu-latest
+  engine-other:
+    name: Engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        os: [macos-latest, windows-latest]
     defaults:
       run:
+        shell: bash
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - run: go vet ./...
+      - name: go test ./...
+        run: |
+          set +e
+          go test ./... 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          grep -E '^\s*--- FAIL|^FAIL|^go: |^panic' test.log | sed 's/^\s*/::error::/'
+          exit $status
+      - name: Windows sandbox status
+        if: always() && runner.os == 'Windows'
+        run: go test -v -count=1 -run TestWindowsCommandsRunInTheSandbox ./internal/modules/tools/
+
+  python:
+    name: Python SDK (${{ matrix.os == 'ubuntu-latest' && matrix.python || format('{0}, {1}', matrix.os, matrix.python) }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.13"
+          - os: windows-latest
+            python: "3.13"
+    defaults:
+      run:
+        shell: bash
         working-directory: sdks/python
     steps:
       - uses: actions/checkout@v5

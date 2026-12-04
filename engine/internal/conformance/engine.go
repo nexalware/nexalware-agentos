@@ -102,7 +102,7 @@ func startEngine(spec engineSpec, fake *fakeProviders, dir string) (*testEngine,
 	config := filepath.Join(dir, "nexalware.toml")
 	settings := fmt.Sprintf(`[models]
 catalog = %q
-circuit_failure_threshold = 1000
+skip_provider_after_failures = 1000
 timeout_seconds = 20
 attempt_timeout_seconds = 10
 

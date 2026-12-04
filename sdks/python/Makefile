@@ -1,6 +1,6 @@
 PYTHON ?= python3
 VENV := .venv
-BIN := $(VENV)/bin
+BIN := $(VENV)/$(if $(filter Windows_NT,$(OS)),Scripts,bin)
 ENGINE := ../../engine
 PKG := src/nexalware_agentos
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)

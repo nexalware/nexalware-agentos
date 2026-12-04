@@ -3,6 +3,7 @@ package transport
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,9 @@ func TestUnixSocketIsOwnerOnlyAndReplacesAStaleOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	if runtime.GOOS == "windows" {
+		return
+	}
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 || info.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("socket = %v, %v", info.Mode(), err)

@@ -91,7 +91,7 @@ func liveClient(t *testing.T, catalog string) agentosv1.EngineClient {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Stop(context.Background()) })
-	a := NewModule(m, nil, nil)
+	a := NewModule(m, nil, nil, nil)
 	a.log.Store(log)
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()

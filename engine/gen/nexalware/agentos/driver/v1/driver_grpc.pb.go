@@ -437,3 +437,151 @@ var ModelDriverService_ServiceDesc = grpc.ServiceDesc{
 	},
 	Metadata: "nexalware/agentos/driver/v1/driver.proto",
 }
+
+const (
+	ToolDriverService_ListTools_FullMethodName = "/nexalware.agentos.driver.v1.ToolDriverService/ListTools"
+	ToolDriverService_CallTool_FullMethodName  = "/nexalware.agentos.driver.v1.ToolDriverService/CallTool"
+)
+
+// ToolDriverServiceClient is the client API for ToolDriverService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// ToolDriverService is served by tool drivers: tools written in any language that agents use.
+type ToolDriverServiceClient interface {
+	// ListTools lists the driver's tools.
+	ListTools(ctx context.Context, in *ListToolsRequest, opts ...grpc.CallOption) (*ListToolsResponse, error)
+	// CallTool runs one tool with arguments the engine checked against its schema.
+	CallTool(ctx context.Context, in *CallToolRequest, opts ...grpc.CallOption) (*CallToolResponse, error)
+}
+
+type toolDriverServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewToolDriverServiceClient(cc grpc.ClientConnInterface) ToolDriverServiceClient {
+	return &toolDriverServiceClient{cc}
+}
+
+func (c *toolDriverServiceClient) ListTools(ctx context.Context, in *ListToolsRequest, opts ...grpc.CallOption) (*ListToolsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListToolsResponse)
+	err := c.cc.Invoke(ctx, ToolDriverService_ListTools_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *toolDriverServiceClient) CallTool(ctx context.Context, in *CallToolRequest, opts ...grpc.CallOption) (*CallToolResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CallToolResponse)
+	err := c.cc.Invoke(ctx, ToolDriverService_CallTool_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ToolDriverServiceServer is the server API for ToolDriverService service.
+// All implementations must embed UnimplementedToolDriverServiceServer
+// for forward compatibility.
+//
+// ToolDriverService is served by tool drivers: tools written in any language that agents use.
+type ToolDriverServiceServer interface {
+	// ListTools lists the driver's tools.
+	ListTools(context.Context, *ListToolsRequest) (*ListToolsResponse, error)
+	// CallTool runs one tool with arguments the engine checked against its schema.
+	CallTool(context.Context, *CallToolRequest) (*CallToolResponse, error)
+	mustEmbedUnimplementedToolDriverServiceServer()
+}
+
+// UnimplementedToolDriverServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedToolDriverServiceServer struct{}
+
+func (UnimplementedToolDriverServiceServer) ListTools(context.Context, *ListToolsRequest) (*ListToolsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTools not implemented")
+}
+func (UnimplementedToolDriverServiceServer) CallTool(context.Context, *CallToolRequest) (*CallToolResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CallTool not implemented")
+}
+func (UnimplementedToolDriverServiceServer) mustEmbedUnimplementedToolDriverServiceServer() {}
+func (UnimplementedToolDriverServiceServer) testEmbeddedByValue()                           {}
+
+// UnsafeToolDriverServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ToolDriverServiceServer will
+// result in compilation errors.
+type UnsafeToolDriverServiceServer interface {
+	mustEmbedUnimplementedToolDriverServiceServer()
+}
+
+func RegisterToolDriverServiceServer(s grpc.ServiceRegistrar, srv ToolDriverServiceServer) {
+	// If the following call panics, it indicates UnimplementedToolDriverServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&ToolDriverService_ServiceDesc, srv)
+}
+
+func _ToolDriverService_ListTools_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListToolsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ToolDriverServiceServer).ListTools(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ToolDriverService_ListTools_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ToolDriverServiceServer).ListTools(ctx, req.(*ListToolsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ToolDriverService_CallTool_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CallToolRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ToolDriverServiceServer).CallTool(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ToolDriverService_CallTool_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ToolDriverServiceServer).CallTool(ctx, req.(*CallToolRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// ToolDriverService_ServiceDesc is the grpc.ServiceDesc for ToolDriverService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var ToolDriverService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "nexalware.agentos.driver.v1.ToolDriverService",
+	HandlerType: (*ToolDriverServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListTools",
+			Handler:    _ToolDriverService_ListTools_Handler,
+		},
+		{
+			MethodName: "CallTool",
+			Handler:    _ToolDriverService_CallTool_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "nexalware/agentos/driver/v1/driver.proto",
+}

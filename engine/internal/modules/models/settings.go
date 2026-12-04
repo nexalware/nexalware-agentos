@@ -17,11 +17,11 @@ type Settings struct {
 	Catalog               string                      `toml:"catalog"`
 	TimeoutSeconds        int                         `toml:"timeout_seconds"`
 	AttemptTimeoutSeconds int                         `toml:"attempt_timeout_seconds"`
-	StreamMaxSeconds      int                         `toml:"stream_max_seconds"`
+	StreamMaxSeconds      int                         `toml:"longest_reply_seconds"`
 	FallbackModels        []string                    `toml:"fallback_models"`
-	FailureThreshold      int                         `toml:"circuit_failure_threshold"`
-	CircuitOpenSeconds    int                         `toml:"circuit_open_seconds"`
-	OllamaAutoPull        bool                        `toml:"ollama_auto_pull"`
+	FailureThreshold      int                         `toml:"skip_provider_after_failures"`
+	CircuitOpenSeconds    int                         `toml:"skip_provider_for_seconds"`
+	OllamaAutoPull        bool                        `toml:"download_missing_ollama_models"`
 	Providers             map[string]ProviderSettings `toml:"providers"`
 	Voices                map[string]NamedVoice       `toml:"voices"`
 	Chat                  []ChatModel                 `toml:"chat"`

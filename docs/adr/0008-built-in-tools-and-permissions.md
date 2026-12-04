@@ -1,6 +1,6 @@
 # ADR 0008: Built-in tools, MCP and permissions
 
-**Status:** Proposed
+**Status:** Accepted; T1 and T4 built. T2 is replaced by [ADR 0009](0009-agents-that-use-the-computer.md), T3 by [ADR 0010](0010-mcp-servers.md)
 **Date:** 2026-12-03
 
 ## In plain words
@@ -24,15 +24,15 @@ ADR 0004 runs the developer's own tools in the developer's process. That is righ
 They are written once, in Go, so every SDK gets the same tools with the same checks. The SDK only names them:
 
 ```python
-from nexalware_agentos import Agent, tools
+from nexalware_agentos import Agent, toolbox
 
 agent = Agent(
     model="nexalware/standard",
     tools=[
-        tools.web_search,
-        tools.web_fetch,
-        tools.files(folders=["~/notes"], write=True),
-        tools.screenshot,
+        toolbox.web_search,
+        toolbox.web_fetch,
+        toolbox.files("~/notes", write=True),
+        toolbox.screenshot,
         check_order,
     ],
 )
@@ -115,6 +115,10 @@ Nothing changes in the agent loop: built-in and MCP tools are tool calls like an
 | T4 | Tool drivers with the driver kit |
 
 T1 comes right after Agent v0.
+
+**As built (T1).** The `tools` module owns `[tools]` and builds built-ins in `internal/modules/tools`. Each folder of `files` is opened with `os.Root`, so the operating system refuses any path, `..` or link that leaves it, even if a file is swapped between check and use; writes go to a temporary file that is renamed over the target. `web_fetch` checks the address at connect time in the dialer, after the name is resolved, so a name that points at a private address, or a redirect to one, is refused; the environment's proxy is not used. The owner's `never` and `ask_first` apply to every tool by what it touches: a built-in's `touches`, or a developer tool's `effects`. A built-in tool that changes something is written to the action log like any sensitive tool. The SDK names built-ins as `{"builtin": {"name", "settings_json"}}`; relative folders are made absolute from where the program runs.
+
+**As built (T4).** A tool driver is `kind = "tool"` under `[drivers.<name>]`, started and supervised like a model driver. The driver protocol gains `KIND_TOOL` and `ToolDriverService`: `ListTools` returns `DriverTool`s (name, description, parameters as JSON Schema, `touches`, `changes`, `asks_first`, `seconds_per_call`), and `CallTool` takes the arguments, the run's user and a call id that stays the same across tries, and returns text or a failure the model reads. The tools module serves tool drivers. An agent names one with `ToolSpec.driver` (`DriverTools`: `use_only_these_tools`, `never_use_these_tools`, `ask_before_using`); its tools are listed at the start of each run, checked (names, descriptions, what they touch, schemas), and reach the model as `<driver>__<tool>`. What a tool touches goes through the owner's `never` and `ask_first` like every other tool, and a tool that changes something is written to the action log. A run waits up to 20 seconds for a driver that is still starting. The Go driver kit has `driverkit.MainTools` with a `ToolDriver` (`Tools`, `Call`) and `driverkit.Failed` for reasons the model may see; any other error reaches the model only as "the tool failed". `nexalware agentos driver new <name> -kind tool` writes a working project, and `driver test -kind tool` checks the tool list, an unknown tool and one call of a tool that changes and touches nothing. Python: `Driver("weather", ...)` in `Agent(tools=[...])`. Tests run a real driver built with the kit, from Go and from Python.
 
 ## Consequences
 

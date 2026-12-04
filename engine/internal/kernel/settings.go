@@ -51,11 +51,21 @@ type DriverSettings struct {
 }
 
 // Snapshot is one reading of the settings files.
+//
+// Fields:
+//
+//	Listen: Where the engine listens.
+//	Token: The engine token, or empty.
+//	Getenv: Reads a variable; the engine's own environment wins over .env.
+//	Drivers: The drivers to run.
+//	Renamed: One line for each setting written with its old name, naming the new one.
+//	sections: Each module's decoded settings, by module name.
 type Snapshot struct {
 	Listen   string
 	Token    string
 	Getenv   func(string) string
 	Drivers  []driverhost.Spec
+	Renamed  []string
 	sections map[string]any
 }
 
@@ -92,13 +102,17 @@ func ReadSettings(files Files, modules []Module) (Snapshot, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Snapshot{}, fmt.Errorf("cannot read %s: %w", files.Config, err)
 	}
+	data, renamed, err := rename(files.Config, data, modules)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	engine, drivers, sections, err := decode(files.Config, data, modules)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	tokenEnv := or(engine.TokenEnv, "NEXALWARE_ENGINE_TOKEN")
 
-	snap := Snapshot{Listen: or(files.Listen, or(engine.Listen, DefaultListen)), Getenv: getenv, sections: sections}
+	snap := Snapshot{Listen: or(files.Listen, or(engine.Listen, DefaultListen)), Getenv: getenv, Renamed: renamed, sections: sections}
 	if snap.Token, err = Secret(getenv, tokenEnv); err != nil {
 		return Snapshot{}, err
 	}
@@ -109,6 +123,54 @@ func ReadSettings(files Files, modules []Module) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return snap, nil
+}
+
+// rename moves settings written with their old names to the new ones, and returns the file to decode
+// with a line for each one moved. A file that uses no old name is returned as it was.
+func rename(path string, data []byte, modules []Module) ([]byte, []string, error) {
+	var doc map[string]any
+	if len(data) == 0 || toml.Unmarshal(data, &doc) != nil {
+		return data, nil, nil
+	}
+	var notes []string
+	for _, m := range modules {
+		r, ok := m.(Renamer)
+		if !ok {
+			continue
+		}
+		section, ok := doc[m.Name()].(map[string]any)
+		if !ok {
+			continue
+		}
+		olds := make([]string, 0, len(r.Renamed()))
+		for old := range r.Renamed() {
+			olds = append(olds, old)
+		}
+		slices.Sort(olds)
+		for _, old := range olds {
+			value, used := section[old]
+			if !used {
+				continue
+			}
+			name := r.Renamed()[old]
+			if _, both := section[name]; both {
+				return nil, nil, fmt.Errorf("%s sets both %s.%s and %s.%s, its old name; keep only %s",
+					path, m.Name(), name, m.Name(), old, name)
+			}
+			section[name] = value
+			delete(section, old)
+			notes = append(notes, fmt.Sprintf("%s: %s.%s is now called %s.%s; the old name still works",
+				path, m.Name(), old, m.Name(), name))
+		}
+	}
+	if len(notes) == 0 {
+		return data, nil, nil
+	}
+	moved, err := toml.Marshal(doc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s is invalid: %w", path, err)
+	}
+	return moved, notes, nil
 }
 
 // decode parses nexalware.toml in one strict pass.

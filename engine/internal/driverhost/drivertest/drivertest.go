@@ -7,13 +7,23 @@ import (
 	"runtime"
 )
 
-// Build compiles the test driver into dir and returns its path.
+// Build compiles the test model driver into dir and returns its path.
 func Build(dir string) (string, error) {
-	path := filepath.Join(dir, "testdriver")
+	return build(dir, "testdriver")
+}
+
+// BuildTool compiles the test tool driver, made with the driver kit, into dir and returns its path.
+func BuildTool(dir string) (string, error) {
+	return build(dir, "testtooldriver")
+}
+
+// build compiles one of the test drivers into dir.
+func build(dir, name string) (string, error) {
+	path := filepath.Join(dir, name)
 	if runtime.GOOS == "windows" {
 		path += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", path, "github.com/nexalware/agentos/engine/internal/driverhost/testdriver")
+	cmd := exec.Command("go", "build", "-o", path, "github.com/nexalware/agentos/engine/internal/driverhost/"+name)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", &BuildError{Output: string(out), Err: err}
 	}

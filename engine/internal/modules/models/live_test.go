@@ -142,3 +142,44 @@ func liveStreamedCall(t *testing.T, p Provider, native string) {
 		t.Fatalf("end = %+v", end)
 	}
 }
+
+// TestLiveCommands gives every catalog chat model with tools the commands practice task of models
+// check; the catalog marks "commands" only on models that pass it.
+func TestLiveCommands(t *testing.T) {
+	resolved, err := (&Settings{}).Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := BuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 90 * time.Second}
+	seen := map[string]bool{}
+	for _, m := range catalog.Chat {
+		prefix, _, _ := strings.Cut(m.Model, "/")
+		i := slices.IndexFunc(resolved.Providers, func(p ProviderConfig) bool { return p.Name == prefix })
+		if seen[m.Model] || i < 0 || !m.Has(FeatureTools) {
+			continue
+		}
+		seen[m.Model] = true
+		t.Run(m.Model, func(t *testing.T) {
+			passed := 0
+			for try := range 3 {
+				err := ProbeCommands(context.Background(), resolved.Providers[i], client, m.Model)
+				if isUnreachable(err) {
+					t.Skip("provider is unreachable")
+				}
+				if err == nil {
+					passed++
+				} else {
+					t.Logf("try %d: %v", try+1, err)
+				}
+			}
+			t.Logf("passed %d of 3; catalog says commands = %v", passed, m.Has(FeatureCommands))
+			if (passed == 3) != m.Has(FeatureCommands) {
+				t.Errorf("passed %d of 3 tries, but the catalog says commands = %v", passed, m.Has(FeatureCommands))
+			}
+		})
+	}
+}

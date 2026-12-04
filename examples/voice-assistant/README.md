@@ -21,7 +21,7 @@ On top of that, the example adds:
 You need Python 3.10 to 3.14, a microphone, speakers and a [Groq API key](https://console.groq.com/keys).
 
 ```bash
-cd examples/alisa
+cd examples/voice-assistant
 python -m venv venv
 source venv/bin/activate            # Windows: venv\Scripts\activate
 pip install -r requirements.txt

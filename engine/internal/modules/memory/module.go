@@ -36,12 +36,12 @@ var ErrOff = storage.ErrOff
 //
 //	Store: sqlite (default), postgres, or none.
 //	Path: The SQLite file; default .nexalware/agentos.db.
-//	URLEnv: The .env variable holding the Postgres address; default MEMORY_DATABASE_URL.
+//	URLEnv: The name of the .env variable holding the Postgres address; default MEMORY_DATABASE_URL.
 //	MaxMessagesPerThread: The newest messages kept per thread; default 1000.
 type Settings struct {
 	Store                string `toml:"store"`
 	Path                 string `toml:"path"`
-	URLEnv               string `toml:"url_env"`
+	URLEnv               string `toml:"database_address_in_env"`
 	MaxMessagesPerThread int    `toml:"max_messages_per_thread"`
 }
 
@@ -64,6 +64,11 @@ func NewModule() *Module {
 // Name returns "memory", which is also its nexalware.toml section.
 func (m *Module) Name() string {
 	return moduleName
+}
+
+// Renamed lists the [memory] settings that got plainer names.
+func (m *Module) Renamed() map[string]string {
+	return map[string]string{"url_env": "database_address_in_env"}
 }
 
 // Settings returns an empty [memory] section to decode into.

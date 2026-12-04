@@ -1,8 +1,10 @@
 package models
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 )
@@ -22,6 +24,8 @@ type Needs struct {
 	UsesStop          bool
 	Tools             bool
 	Priced            bool
+	WebSearch         bool
+	Commands          bool
 }
 
 // NeedsOf estimates a request's needs.
@@ -69,6 +73,8 @@ func (n Needs) unmetBy(m ChatModel) string {
 		return "context_too_small"
 	case n.Tools && !m.Has(FeatureTools):
 		return "no_tools"
+	case n.WebSearch && !m.Has(FeatureWebSearch):
+		return "no_web_search"
 	case n.Priced && m.Price == nil:
 		return "no_price"
 	}
@@ -133,10 +139,11 @@ func (r *Router) Usable(m ChatModel) bool {
 	return ok
 }
 
-// candidate is a model name with whether it is a lower tier than requested.
+// candidate is a model name with whether it is a lower tier than requested and, for catalog picks, its tier.
 type candidate struct {
 	model      string
 	downgraded bool
+	tier       Tier
 }
 
 // Plan lists the routes to try, best first; nil fallbacks uses the defaults, empty turns fallback off.
@@ -229,11 +236,11 @@ func (r *Router) fromCatalog(rank int, needs Needs, allowDowngrade bool) []candi
 	for tierRank := rank; tierRank >= lowest; tierRank-- {
 		for _, m := range r.catalog.Chat {
 			if m.Tier.rank() == tierRank && r.Usable(m) && needs.unmetBy(m) == "" {
-				chosen = append(chosen, candidate{model: m.Model, downgraded: tierRank < rank})
+				chosen = append(chosen, candidate{model: m.Model, downgraded: tierRank < rank, tier: m.Tier})
 			}
 		}
 	}
-	return chosen
+	return r.commandsFirst(chosen, needs)
 }
 
 // forAgents lists the models behind nexalware/agent: those that lead helpers well, then any that call
@@ -245,12 +252,12 @@ func (r *Router) forAgents(needs Needs) []candidate {
 			for _, m := range r.catalog.Chat {
 				if m.Tier == tier && m.Has(FeatureTools) && m.Has(FeatureHelpers) == helpers &&
 					r.Usable(m) && needs.unmetBy(m) == "" {
-					chosen = append(chosen, candidate{model: m.Model})
+					chosen = append(chosen, candidate{model: m.Model, tier: m.Tier})
 				}
 			}
 		}
 	}
-	return chosen
+	return r.commandsFirst(chosen, needs)
 }
 
 // explicit filters a caller's or operator's list.
@@ -319,4 +326,55 @@ func (r *Router) whyAlone(model string, known bool, requested ChatModel, needs N
 		return fmt.Sprintf("no other %s model is in the catalog", tier)
 	}
 	return fmt.Sprintf("no other %s model can take it (%s)", tier, strings.Join(blocked, "; "))
+}
+
+// commandsFirst moves models that passed the commands test ahead of the others when a request can run
+// commands, keeping requested-tier models ahead of downgrades; passing models of the same tier group
+// go cheapest first.
+func (r *Router) commandsFirst(chosen []candidate, needs Needs) []candidate {
+	if !needs.Commands {
+		return chosen
+	}
+	type key struct {
+		downgraded, failed bool
+		group              int
+		price              float64
+		at                 int
+	}
+	keys := make(map[string]key, len(chosen))
+	group := 0
+	for i, c := range chosen {
+		if i > 0 && (c.tier != chosen[i-1].tier || c.downgraded != chosen[i-1].downgraded) {
+			group++
+		}
+		m, _ := r.catalog.Lookup(c.model)
+		k := key{downgraded: c.downgraded, failed: !m.Has(FeatureCommands), group: group, price: math.Inf(1), at: i}
+		if !k.failed && m.Price != nil {
+			k.price = m.Price.Input + m.Price.Output
+		}
+		if k.failed {
+			k.price = 0
+		}
+		keys[c.model] = k
+	}
+	out := slices.Clone(chosen)
+	slices.SortStableFunc(out, func(a, b candidate) int {
+		ka, kb := keys[a.model], keys[b.model]
+		switch {
+		case ka.downgraded != kb.downgraded:
+			return boolOrder(ka.downgraded)
+		case ka.failed != kb.failed:
+			return boolOrder(ka.failed)
+		}
+		return cmp.Or(cmp.Compare(ka.group, kb.group), cmp.Compare(ka.price, kb.price), cmp.Compare(ka.at, kb.at))
+	})
+	return out
+}
+
+// boolOrder sorts false before true.
+func boolOrder(later bool) int {
+	if later {
+		return 1
+	}
+	return -1
 }

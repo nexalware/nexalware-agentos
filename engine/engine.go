@@ -21,6 +21,7 @@ import (
 	"github.com/nexalware/agentos/engine/internal/modules/agents"
 	"github.com/nexalware/agentos/engine/internal/modules/memory"
 	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/agentos/engine/internal/modules/tools"
 	"github.com/nexalware/agentos/engine/internal/transport"
 )
 
@@ -101,10 +102,10 @@ func New(opts Options) (*Engine, error) {
 			if modelsModule == nil {
 				return nil, errors.New("engine: Agents needs Models before it in Modules")
 			}
-			mem, log := memory.NewModule(), actions.NewModule()
-			seen[mem], seen[log] = true, true
-			list = append(list, mem, log)
-			m.module = agents.NewModule(modelsModule, mem, log)
+			mem, log, box := memory.NewModule(), actions.NewModule(), tools.NewModule()
+			seen[mem], seen[log], seen[box] = true, true, true
+			list = append(list, mem, log, box)
+			m.module = agents.NewModule(modelsModule, mem, log, box)
 		}
 		if mm, ok := m.module.(*models.Module); ok {
 			modelsModule = mm

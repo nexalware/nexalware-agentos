@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -167,6 +168,9 @@ func TestSQLiteFileIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the file private through the user's folder permissions, not Unix modes")
+	}
 	for _, p := range []string{path, filepath.Dir(path)} {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -263,6 +267,7 @@ func TestForgetThreadRPC(t *testing.T) {
 	if err := m.Start(t.Context(), env("", Settings{Path: filepath.Join(t.TempDir(), "m.db")}, nil)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = m.Stop(context.Background()) })
 	store, release, err := m.Use(t.Context())
 	if err != nil {
 		t.Fatal(err)

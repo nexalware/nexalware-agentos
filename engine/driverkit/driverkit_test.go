@@ -153,3 +153,62 @@ func TestServeModelsNeedsTheEngine(t *testing.T) {
 		t.Error("served without a socket")
 	}
 }
+
+type tooly struct{}
+
+func (tooly) Tools(context.Context) ([]Tool, error) {
+	return []Tool{{Name: "add", Description: "Adds.", Parameters: `{"type":"object"}`, Timeout: 2 * time.Second}}, nil
+}
+
+func (tooly) Call(_ context.Context, call Call) (string, error) {
+	switch string(call.Arguments) {
+	case `{"fail":true}`:
+		return "", Failed("cannot add %s", "that")
+	case `{"crash":true}`:
+		return "", errors.New("secret detail")
+	}
+	return "sum for " + call.User + " " + call.CallID, nil
+}
+
+func TestToolDriversServeTheirTools(t *testing.T) {
+	listener := bufconn.Listen(1 << 20)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = ServeToolsOn(ctx, listener, Info{Name: "calc", Version: "1"}, tooly{})
+		close(done)
+	}()
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		conn.Close()
+		cancel()
+		<-done
+	})
+	hello, err := driverv1.NewDriverServiceClient(conn).Handshake(t.Context(), &driverv1.HandshakeRequest{ProtocolVersions: []string{"v1"}})
+	if err != nil || hello.GetKind() != driverv1.Kind_KIND_TOOL {
+		t.Fatalf("handshake = %v, %v", hello, err)
+	}
+	client := driverv1.NewToolDriverServiceClient(conn)
+	listed, err := client.ListTools(t.Context(), &driverv1.ListToolsRequest{})
+	if err != nil || len(listed.GetTools()) != 1 || listed.GetTools()[0].GetSecondsPerCall() != 2 {
+		t.Fatalf("tools = %v, %v", listed, err)
+	}
+	for args, want := range map[string]*driverv1.CallToolResponse{
+		`{}`:             {Text: "sum for ada c1"},
+		`{"fail":true}`:  {Text: "cannot add that", Failed: true},
+		`{"crash":true}`: {Text: "add failed", Failed: true},
+	} {
+		got, err := client.CallTool(t.Context(), &driverv1.CallToolRequest{Tool: "add", ArgumentsJson: args, User: "ada", CallId: "c1"})
+		if err != nil || got.GetText() != want.GetText() || got.GetFailed() != want.GetFailed() {
+			t.Errorf("%s: %v, %v", args, got, err)
+		}
+	}
+	if _, err := client.CallTool(t.Context(), &driverv1.CallToolRequest{Tool: "nope"}); status.Code(err) != codes.NotFound {
+		t.Errorf("unknown tool: %v", err)
+	}
+}

@@ -65,9 +65,14 @@ type ChatModel struct {
 
 // Model features, each set only after live tests.
 const (
-	FeatureTools   = "tools"
-	FeatureHelpers = "helpers"
+	FeatureTools     = "tools"
+	FeatureHelpers   = "helpers"
+	FeatureWebSearch = "web_search"
+	FeatureCommands  = "commands"
 )
+
+// CommandTool is the built-in tool that runs commands; requests offering it prefer models that passed the commands test.
+const CommandTool = "run_command"
 
 // Price is a model's price in USD per million tokens.
 //
@@ -75,6 +80,7 @@ const (
 //
 //	CacheRead, CacheWrite: Unset means the input price.
 //	LongPromptOver, Long: Prices that apply instead when a prompt has more input tokens than this.
+//	WebSearch: USD per 1,000 searches the model makes with its own web search.
 type Price struct {
 	Input          float64  `toml:"input"`
 	Output         float64  `toml:"output"`
@@ -82,17 +88,20 @@ type Price struct {
 	CacheWrite     *float64 `toml:"cache_write"`
 	LongPromptOver int64    `toml:"long_prompt_over"`
 	Long           *Price   `toml:"long"`
+	WebSearch      float64  `toml:"web_search"`
 }
 
 // Cost returns the USD cost of one call's usage.
 func (p Price) Cost(u Usage) float64 {
 	if p.Long != nil && p.LongPromptOver > 0 && u.InputTokens > p.LongPromptOver {
-		return p.Long.Cost(u)
+		long := *p.Long
+		long.WebSearch = p.WebSearch
+		return long.Cost(u)
 	}
 	uncached := max(u.InputTokens-u.CacheReadTokens-u.CacheWriteTokens, 0)
 	cost := float64(uncached)*p.Input + float64(u.OutputTokens)*p.Output +
 		float64(u.CacheReadTokens)*orPrice(p.CacheRead, p.Input) + float64(u.CacheWriteTokens)*orPrice(p.CacheWrite, p.Input)
-	return cost / 1_000_000
+	return cost/1_000_000 + float64(u.WebSearches)*p.WebSearch/1_000
 }
 
 // orPrice returns the price if set, else the fallback.
@@ -282,12 +291,15 @@ func validateChatModel(m ChatModel) error {
 		}
 	}
 	for _, feature := range m.Features {
-		if feature != FeatureTools && feature != FeatureHelpers {
+		if !slices.Contains([]string{FeatureTools, FeatureHelpers, FeatureWebSearch, FeatureCommands}, feature) {
 			return fmt.Errorf("model catalog entry %q has unknown feature %q", m.Model, feature)
 		}
 	}
 	if m.Has(FeatureHelpers) && !m.Has(FeatureTools) {
 		return fmt.Errorf("model catalog entry %q has helpers without tools", m.Model)
+	}
+	if m.Has(FeatureCommands) && !m.Has(FeatureTools) {
+		return fmt.Errorf("model catalog entry %q has commands without tools", m.Model)
 	}
 	if m.Price != nil && !m.Price.valid() {
 		return fmt.Errorf("model catalog entry %q has an invalid price", m.Model)

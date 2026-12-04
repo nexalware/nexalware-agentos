@@ -80,12 +80,15 @@ func (p *Anthropic) Complete(ctx context.Context, req Request) (Completion, erro
 	}
 	var text strings.Builder
 	var calls []ToolCall
+	var sources []Source
 	for _, block := range parsed.Content {
 		switch block.Type {
 		case "text":
 			text.WriteString(block.Text)
 		case "tool_use":
 			calls = append(calls, ToolCall{ID: block.ID, Name: block.Name, Arguments: string(block.Input)})
+		case "web_search_tool_result":
+			sources = append(sources, searchSources(block.Content)...)
 		}
 	}
 	calls, err = checkToolCalls(p.name, calls)
@@ -99,7 +102,39 @@ func (p *Anthropic) Complete(ctx context.Context, req Request) (Completion, erro
 		Usage:        parsed.Usage.normalised(),
 		ResponseID:   boundedID(parsed.ID),
 		Model:        boundedID(parsed.Model),
+		Sources:      sources,
 	}, nil
+}
+
+// maxWebSearches caps the searches a model makes for one request with its own web search.
+const maxWebSearches = 3
+
+// searchSources reads the pages of one web search result block; an error block has none.
+func searchSources(raw json.RawMessage) []Source {
+	var found []struct {
+		Type    string `json:"type"`
+		URL     string `json:"url"`
+		Title   string `json:"title"`
+		PageAge string `json:"page_age"`
+	}
+	if json.Unmarshal(raw, &found) != nil {
+		return nil
+	}
+	var out []Source
+	for _, f := range found {
+		if f.Type == "web_search_result" && f.URL != "" {
+			out = append(out, Source{URL: boundedText(f.URL, 2048), Title: boundedText(f.Title, 300), Age: boundedText(f.PageAge, 64)})
+		}
+	}
+	return out
+}
+
+// boundedText caps text from a provider.
+func boundedText(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 // Stream runs one chat completion as a stream.
@@ -207,10 +242,13 @@ func (p *Anthropic) payload(req Request) (map[string]any, error) {
 	if len(req.Stop) > 0 {
 		payload["stop_sequences"] = req.Stop
 	}
-	if len(req.Tools) > 0 {
-		tools := make([]map[string]any, 0, len(req.Tools))
+	if len(req.Tools) > 0 || req.WebSearch {
+		tools := make([]map[string]any, 0, len(req.Tools)+1)
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "input_schema": t.Parameters})
+		}
+		if req.WebSearch {
+			tools = append(tools, map[string]any{"type": "web_search_20250305", "name": "web_search", "max_uses": maxWebSearches})
 		}
 		payload["tools"] = tools
 	}
@@ -320,6 +358,9 @@ type anthropicUsage struct {
 	OutputTokens     *int64 `json:"output_tokens"`
 	CacheWriteTokens *int64 `json:"cache_creation_input_tokens"`
 	CacheReadTokens  *int64 `json:"cache_read_input_tokens"`
+	ServerTools      *struct {
+		WebSearches *int64 `json:"web_search_requests"`
+	} `json:"server_tool_use"`
 }
 
 // merge overlays the fields a later stream event reports.
@@ -349,7 +390,16 @@ func (u *anthropicUsage) normalised() Usage {
 		OutputTokens:     deref(u.OutputTokens),
 		CacheReadTokens:  read,
 		CacheWriteTokens: write,
+		WebSearches:      u.webSearches(),
 	}
+}
+
+// webSearches is how many searches the model made with its own web search.
+func (u *anthropicUsage) webSearches() int64 {
+	if u.ServerTools == nil {
+		return 0
+	}
+	return deref(u.ServerTools.WebSearches)
 }
 
 // anthropicResponse is the subset of a Messages API reply the engine reads.
@@ -358,11 +408,12 @@ type anthropicResponse struct {
 	Model      string `json:"model"`
 	StopReason string `json:"stop_reason"`
 	Content    []struct {
-		Type  string          `json:"type"`
-		Text  string          `json:"text"`
-		ID    string          `json:"id"`
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		Type    string          `json:"type"`
+		Text    string          `json:"text"`
+		ID      string          `json:"id"`
+		Name    string          `json:"name"`
+		Input   json.RawMessage `json:"input"`
+		Content json.RawMessage `json:"content"`
 	} `json:"content"`
 	Usage *anthropicUsage `json:"usage"`
 }

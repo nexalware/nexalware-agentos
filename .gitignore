@@ -27,3 +27,8 @@ __pycache__/
 .idea/
 .vscode/
 *.swp
+
+# Examples
+examples/*/venv/
+examples/*/models/
+examples/*/*.log

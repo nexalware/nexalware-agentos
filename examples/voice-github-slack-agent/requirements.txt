@@ -1,0 +1,3 @@
+nexalware-agentos>=0.2.0a2
+sounddevice>=0.5
+vosk>=0.3.45

@@ -1,0 +1,54 @@
+// Command {{.Name}} is a Nexalware AgentOS tool driver: it gives agents tools.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/nexalware/agentos/engine/driverkit"
+)
+
+// version is the driver's version.
+var version = "0.1.0"
+
+// driver gives agents this driver's tools.
+type driver struct{}
+
+// Tools lists the tools agents may use. Say what each touches and whether it changes something,
+// so the computer's owner can decide what asks first.
+func (driver) Tools(context.Context) ([]driverkit.Tool, error) {
+	return []driverkit.Tool{
+		{
+			Name:        "time_in",
+			Description: "The current date and time in a time zone, e.g. Africa/Lagos or Europe/London.",
+			Parameters: `{"type": "object",
+				"properties": {"time_zone": {"type": "string", "description": "An IANA time zone, e.g. Africa/Lagos"}},
+				"required": ["time_zone"]}`,
+		},
+	}, nil
+}
+
+// Call runs one tool. Return driverkit.Failed with a reason the model can act on; any other error
+// is shown to the model only as "the tool failed".
+func (driver) Call(_ context.Context, call driverkit.Call) (string, error) {
+	switch call.Tool {
+	case "time_in":
+		var args struct {
+			TimeZone string `json:"time_zone"`
+		}
+		if err := json.Unmarshal(call.Arguments, &args); err != nil || args.TimeZone == "" {
+			return "", driverkit.Failed("give a time_zone, e.g. Africa/Lagos")
+		}
+		zone, err := time.LoadLocation(args.TimeZone)
+		if err != nil {
+			return "", driverkit.Failed("there is no time zone %q; use one like Africa/Lagos", args.TimeZone)
+		}
+		return time.Now().In(zone).Format("Monday 2 January 2006, 15:04 MST"), nil
+	}
+	return "", driverkit.Failed("there is no tool %q", call.Tool)
+}
+
+func main() {
+	driverkit.MainTools(driverkit.Info{Name: "{{.Name}}", Version: version}, driver{})
+}

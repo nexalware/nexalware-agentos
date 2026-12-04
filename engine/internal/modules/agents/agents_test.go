@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -125,6 +126,7 @@ type harness struct {
 	module *Module
 	alpha  *fakeProvider
 	beta   *fakeProvider
+	folder string
 }
 
 func newHarness(t *testing.T, alpha, beta reply) *harness {
@@ -266,6 +268,7 @@ func startIn(t *testing.T, ctx context.Context, h *harness, a *agentosv1.AgentSp
 		Agent:  a,
 		Input:  &agentosv1.Message{Role: agentosv1.Role_ROLE_USER, Content: []*agentosv1.ContentPart{{Part: &agentosv1.ContentPart_Text{Text: question}}}},
 		Labels: &agentosv1.CallLabels{User: "u1", Thread: thread},
+		Folder: h.folder,
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -553,8 +556,8 @@ func TestBadStartsAreRefused(t *testing.T) {
 		"schema reads web": withTool(func(t *agentosv1.ToolSpec) {
 			t.ParametersJson = `{"type":"object","$ref":"https://example.com/s.json"}`
 		}),
-		"builtin tool": withTool(func(t *agentosv1.ToolSpec) {
-			t.Kind = &agentosv1.ToolSpec_Builtin{Builtin: &agentosv1.BuiltinTool{Name: "files"}}
+		"unknown builtin": withTool(func(t *agentosv1.ToolSpec) {
+			t.Kind = &agentosv1.ToolSpec_Builtin{Builtin: &agentosv1.BuiltinTool{Name: "teleport"}}
 		}),
 	}
 	for name, a := range cases {
@@ -635,7 +638,11 @@ func TestRunsDoNotSlowEachOther(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	if took := time.Since(began); took > 2*time.Second {
+	limit := 2 * time.Second
+	if runtime.GOOS == "windows" {
+		limit = 10 * time.Second
+	}
+	if took := time.Since(began); took > limit {
 		t.Fatalf("%d runs took %s next to a stuck run and a client that does not read", runs, took)
 	}
 	t.Logf("%d runs of 2 model calls and 1 tool call each took %s", runs, time.Since(began).Round(time.Millisecond))

@@ -6,7 +6,7 @@ A model driver for [Nexalware AgentOS](https://github.com/nexalware/agentos). It
 
 ```bash
 go mod tidy                                       # downloads the driver kit
-go build -o {{.Name}} .
+go build -o {{.Name}} .                           # on Windows: go build -o {{.Name}}.exe .
 nexalware agentos driver test -- ./{{.Name}}
 ```
 

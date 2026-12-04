@@ -203,3 +203,91 @@ func ProbeTools(ctx context.Context, cfg ProviderConfig, client *http.Client, mo
 	}
 	return nil
 }
+
+// commandTool is the tool of the commands practice task, shaped like the real run_command.
+var commandTool = ToolDef{
+	Name:        "run_command",
+	Description: "Runs a shell command on this computer and returns its exit code and output.",
+	Parameters:  json.RawMessage(`{"type":"object","properties":{"command":{"type":"string","minLength":1}},"required":["command"],"additionalProperties":false}`),
+}
+
+// commandsVersion is the Python version the pretend computer has.
+const commandsVersion = "3.12.4"
+
+// pretendShell answers a command on the pretend Ubuntu computer of the commands practice task, where
+// plain python is missing and python3 works.
+func pretendShell(command string) string {
+	c := strings.ToLower(command)
+	answer := func(code int, output string) string {
+		raw, _ := json.Marshal(map[string]any{"exit_code": code, "output": output, "seconds": 0.1})
+		return string(raw)
+	}
+	looks := strings.Contains(c, "which ") || strings.Contains(c, "command -v") || strings.Contains(c, "type ") || strings.Contains(c, "whereis")
+	switch {
+	case strings.Contains(c, "python3") && looks:
+		return answer(0, "/usr/bin/python3\n")
+	case strings.Contains(c, "python") && strings.HasPrefix(c, "ls"):
+		return answer(0, "/usr/bin/python3\n/usr/bin/python3.12\n")
+	case strings.Contains(c, "python") && (strings.Contains(c, "dpkg") || strings.Contains(c, "apt")):
+		return answer(0, "ii  python3  "+commandsVersion+"-1ubuntu1  amd64  interactive high-level object-oriented language\n")
+	case strings.Contains(c, "python3"):
+		return answer(0, "Python "+commandsVersion+"\n")
+	case strings.Contains(c, "python") && looks:
+		return answer(1, "")
+	case strings.Contains(c, "python"):
+		return answer(127, "bash: python: command not found\n")
+	case strings.Contains(c, "uname"):
+		return answer(0, "Linux\n")
+	case strings.Contains(c, "os-release") || strings.Contains(c, "lsb_release"):
+		return answer(0, "Ubuntu 24.04.1 LTS\n")
+	}
+	return answer(0, "")
+}
+
+// ProbeCommands gives a model a short practice task on a pretend computer: find the installed
+// Python version, where plain python is missing, so a model must read each result and try another
+// way when a command fails. It returns why the model failed, or nil when it passed.
+func ProbeCommands(ctx context.Context, cfg ProviderConfig, client *http.Client, model string) error {
+	_, native, _ := strings.Cut(model, "/")
+	provider := buildProvider(cfg, client)
+	maxTokens := 1024
+	messages := []Message{
+		{Role: RoleSystem, Parts: []Part{{Text: "You are an agent on the person's computer: Ubuntu Linux 24.04, shell bash. " +
+			"Use run_command to find things out; never guess. When a command fails, read its output and try another way."}}},
+		{Role: RoleUser, Parts: []Part{{Text: "Which version of Python is installed on this computer?"}}},
+	}
+	ran := map[string]bool{}
+	var order []string
+	for range 8 {
+		got, err := provider.Complete(ctx, Request{Model: native, Messages: messages, Tools: []ToolDef{commandTool}, MaxTokens: &maxTokens})
+		if err != nil {
+			return err
+		}
+		if len(got.ToolCalls) == 0 {
+			switch {
+			case len(ran) == 0:
+				return errors.New("it answered without running a command")
+			case !strings.Contains(got.Text, commandsVersion):
+				return fmt.Errorf("it did not answer from the command's output (it ran: %s)", strings.Join(order, "; "))
+			}
+			return nil
+		}
+		messages = append(messages, Message{Role: RoleAssistant, Parts: []Part{{Text: got.Text}}, ToolCalls: got.ToolCalls})
+		for _, call := range got.ToolCalls {
+			var args struct {
+				Command string `json:"command"`
+			}
+			if call.Name != commandTool.Name || json.Unmarshal([]byte(call.Arguments), &args) != nil || strings.TrimSpace(args.Command) == "" {
+				return fmt.Errorf("it used the command tool with the wrong details: %s", call.Arguments)
+			}
+			command := strings.TrimSpace(args.Command)
+			if ran[command] {
+				return fmt.Errorf("it ran the same command twice (%s) instead of trying another way", command)
+			}
+			ran[command] = true
+			order = append(order, command)
+			messages = append(messages, Message{Role: RoleTool, ToolCallID: call.ID, Parts: []Part{{Text: pretendShell(command)}}})
+		}
+	}
+	return fmt.Errorf("it did not finish in 8 steps (it ran: %s)", strings.Join(order, "; "))
+}

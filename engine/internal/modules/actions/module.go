@@ -31,11 +31,11 @@ const (
 //
 //	Store: sqlite (default) or postgres.
 //	Path: The SQLite file; default .nexalware/agentos.db, shared with memory.
-//	URLEnv: The .env variable holding the Postgres address; default ACTIONS_DATABASE_URL.
+//	URLEnv: The name of the .env variable holding the Postgres address; default ACTIONS_DATABASE_URL.
 type Settings struct {
 	Store  string `toml:"store"`
 	Path   string `toml:"path"`
-	URLEnv string `toml:"url_env"`
+	URLEnv string `toml:"database_address_in_env"`
 }
 
 // Module is the action log feature of the engine.
@@ -60,6 +60,11 @@ func NewModule() *Module {
 // Name returns "actions", which is also its nexalware.toml section.
 func (m *Module) Name() string {
 	return moduleName
+}
+
+// Renamed lists the [actions] settings that got plainer names.
+func (m *Module) Renamed() map[string]string {
+	return map[string]string{"url_env": "database_address_in_env"}
 }
 
 // Settings returns an empty [actions] section to decode into.
@@ -239,6 +244,7 @@ var effectName = map[string]agentosv1.Effect{
 	"commands": agentosv1.Effect_EFFECT_COMMANDS,
 	"money":    agentosv1.Effect_EFFECT_MONEY,
 	"messages": agentosv1.Effect_EFFECT_MESSAGES,
+	"mcp":      agentosv1.Effect_EFFECT_MCP,
 }
 
 // EffectName names a protocol effect for storage, or "" for an unknown one.

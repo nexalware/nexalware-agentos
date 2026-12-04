@@ -42,6 +42,14 @@ func Main(info Info, d ModelDriver) {
 
 // ServeModels serves a model driver on the engine's socket until the engine stops it.
 func ServeModels(ctx context.Context, info Info, d ModelDriver) error {
+	return onEngineSocket(ctx, func(ctx context.Context, listener net.Listener) error {
+		return Serve(ctx, listener, info, d)
+	})
+}
+
+// onEngineSocket listens on the socket the engine named and serves until the engine stops the driver,
+// by a signal or by closing its standard input.
+func onEngineSocket(ctx context.Context, serve func(ctx context.Context, listener net.Listener) error) error {
 	socket := os.Getenv(SocketEnv)
 	if socket == "" {
 		return errors.New("start this driver from the Nexalware AgentOS engine, which sets " + SocketEnv +
@@ -59,14 +67,22 @@ func ServeModels(ctx context.Context, info Info, d ModelDriver) error {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		cancel()
 	}()
-	return Serve(ctx, listener, info, d)
+	return serve(ctx, listener)
 }
 
-// Serve answers the driver protocol on listener until ctx ends; tests use it with their own listener.
+// Serve answers the driver protocol for a model driver on listener until ctx ends; tests use it with
+// their own listener.
 func Serve(ctx context.Context, listener net.Listener, info Info, d ModelDriver) error {
+	return serveKind(ctx, listener, &driverServer{info: info, kind: driverv1.Kind_KIND_MODEL, driver: d}, func(server *grpc.Server) {
+		driverv1.RegisterModelDriverServiceServer(server, &modelServer{driver: d})
+	})
+}
+
+// serveKind serves the handshake, health checks and one kind's calls on listener until ctx ends.
+func serveKind(ctx context.Context, listener net.Listener, base *driverServer, register func(*grpc.Server)) error {
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(maxMessageBytes), grpc.MaxSendMsgSize(maxMessageBytes))
-	driverv1.RegisterDriverServiceServer(server, &driverServer{info: info, driver: d})
-	driverv1.RegisterModelDriverServiceServer(server, &modelServer{driver: d})
+	driverv1.RegisterDriverServiceServer(server, base)
+	register(server)
 	go func() {
 		<-ctx.Done()
 		server.GracefulStop()
@@ -78,20 +94,26 @@ func Serve(ctx context.Context, listener net.Listener, info Info, d ModelDriver)
 }
 
 // driverServer answers the handshake and health checks.
+//
+// Fields:
+//
+//	kind: What the driver provides.
+//	driver: The driver, asked whether it is ready when it is a HealthChecker.
 type driverServer struct {
 	driverv1.UnimplementedDriverServiceServer
 	info   Info
-	driver ModelDriver
+	kind   driverv1.Kind
+	driver any
 }
 
-// Handshake agrees on protocol v1 and reports a model driver.
+// Handshake agrees on protocol v1 and reports the driver's kind.
 func (s *driverServer) Handshake(_ context.Context, req *driverv1.HandshakeRequest) (*driverv1.HandshakeResponse, error) {
 	if !slices.Contains(req.GetProtocolVersions(), ProtocolVersion) {
 		return nil, status.Errorf(codes.FailedPrecondition, "this driver speaks driver protocol %s", ProtocolVersion)
 	}
 	return &driverv1.HandshakeResponse{
 		ProtocolVersion: ProtocolVersion,
-		Kind:            driverv1.Kind_KIND_MODEL,
+		Kind:            s.kind,
 		Name:            s.info.Name,
 		Version:         s.info.Version,
 	}, nil

@@ -72,6 +72,9 @@ func (k *Kernel) run(ctx context.Context, listener net.Listener) error {
 	if err != nil {
 		return err
 	}
+	for _, note := range snap.Renamed {
+		k.opts.Log.Info(note)
+	}
 	if err := k.checkDriverKinds(snap); err != nil {
 		return err
 	}
@@ -222,6 +225,9 @@ func (k *Kernel) Check() {
 	if snap.Listen != k.snap.Listen || snap.Token != k.snap.Token {
 		k.opts.Log.Warn("engine.listen or the engine token changed; apply it with: nexalware agentos engine restart")
 		snap.Listen, snap.Token = k.snap.Listen, k.snap.Token
+	}
+	for _, note := range snap.Renamed {
+		k.opts.Log.Info(note)
 	}
 	k.watched = nil
 	k.syncDrivers(snap.Drivers)

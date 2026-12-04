@@ -1,27 +1,113 @@
 # Security policy
 
-AgentOS runs on your own machines and handles your model keys, so we take security reports seriously.
+AgentOS runs on your own machines. It holds your model keys, runs commands for agents, connects to MCP servers and keeps sign-ins to other services. Security is its first design goal, and we take every report seriously.
+
+## Contents
+
+- [Reporting a vulnerability](#reporting-a-vulnerability)
+- [What to include](#what-to-include)
+- [What happens next](#what-happens-next)
+- [Supported versions](#supported-versions)
+- [Scope](#scope)
+- [How AgentOS protects you](#how-agentos-protects-you)
+- [Keeping your own setup safe](#keeping-your-own-setup-safe)
+- [Safe harbor](#safe-harbor)
 
 ## Reporting a vulnerability
 
-**Please do not open a public issue for security problems.**
+**Please do not report security problems in public issues, discussions or pull requests.**
 
 Report privately in one of two ways:
 
-1. **GitHub:** open the repository's **Security** tab and choose **Report a vulnerability**.
+1. **GitHub (preferred):** open the repository's **Security** tab and choose **[Report a vulnerability](https://github.com/nexalware/agentos/security/advisories/new)**.
 2. **Email:** future@nexalware.com, with "SECURITY" in the subject.
 
-Include what you found, how to reproduce it, and the version or commit you tested. We will confirm receipt within 3 working days, keep you updated while we fix it, and credit you in the release notes unless you prefer otherwise.
+## What to include
+
+The more of this you can give, the faster we can fix it:
+
+- [ ] What kind of problem it is (e.g. a secret leaking, a sandbox escape, a way round an approval)
+- [ ] The files or commands involved
+- [ ] The version (`pip show nexalware-agentos`) or the commit you tested
+- [ ] Your operating system
+- [ ] Step-by-step instructions to reproduce it
+- [ ] Any settings needed (`nexalware.toml`, or the code that builds the agent), with keys removed
+- [ ] Proof-of-concept code, if you have it
+- [ ] What an attacker could do with it
+
+**Never send real keys or tokens**, even your own. Replace them with `REDACTED`.
+
+## What happens next
+
+| When | What we do |
+|---|---|
+| Within 3 working days | Confirm we received your report |
+| Within 10 working days | Tell you whether we can reproduce it and how serious we think it is |
+| While we fix it | Keep you updated, and agree with you when it will be made public |
+| When the fix is released | Publish a GitHub security advisory and credit you, unless you prefer to stay anonymous |
 
 ## Supported versions
 
-AgentOS is in early development (0.x). Security fixes go into the latest release only.
+AgentOS is in early development (0.x). Security fixes go into the latest release only, so please upgrade to it:
+
+```bash
+pip install --upgrade nexalware-agentos
+nexalware agentos engine restart
+```
+
+| Version | Security fixes |
+|---|---|
+| Latest 0.x release | Yes |
+| Older releases | No |
 
 ## Scope
 
-In scope: the engine, the `nexalware` command-line tool, the SDKs in this repository, and the protocol.
+**In scope:** the engine, the `nexalware` command-line tool, the SDKs in this repository, the protocol, and the examples.
 
 Examples of what we especially want to hear about:
-- a way for model keys, prompts or audio to leave the machine or appear in logs
+- model keys, tokens, prompts, audio or images leaving the machine, or appearing in logs or error messages
 - reaching the engine from another host without the engine token
+- an agent, command or MCP server escaping the sandbox, changing files outside approved folders, or reaching the internet when it should not
+- a way to make a risky tool run without the person's approval, or to make the approval message show something other than the real call
+- one user of an app reaching another user's memory, sign-ins or keys
+- reading or changing a stored sign-in without `NEXALWARE_SECRETS_KEY`
+- a forged sign-in return page being accepted
 - the command-line tool overwriting or exposing `.env`
+- anything being downloaded or installed without someone asking
+
+**Out of scope:**
+- what an AI model says or decides, when the engine still enforces every rule (e.g. a model choosing a bad tool call that a person then approves)
+- problems in third-party MCP servers, model providers or drivers that AgentOS does not ship; please report those to their makers
+- attacks that need someone who can already change your code, `.env` or `nexalware.toml`
+- denial of service by sending the engine very large amounts of work from your own code
+
+## How AgentOS protects you
+
+- **Secrets** come only from the environment or `.env`, never from code or `nexalware.toml`, and are never logged.
+- **Programs the engine starts** (commands, MCP servers, drivers) get a minimal environment plus only their own named keys.
+- **Sandboxes** (macOS's own, bubblewrap on Linux; Windows' AppContainer does not work yet, so there every command asks first) let commands change only approved folders and keep them off the internet until allowed. The engine's own files and `.env` are always off limits.
+- **Approvals** are shown in plain words built from the exact call, never from the model's text. The engine refuses what the owner forbids before any model is paid.
+- **Sign-ins** to MCP servers use OAuth 2.1 with PKCE, a single-use `state` that expires, and the `resource` parameter so tokens work only for that server. They are stored encrypted with AES-256-GCM, bound to the server and account they belong to, in owner-only files written atomically.
+- **The sign-in return page** listens only on this computer and sends no-store, no-referrer, nosniff and content-security-policy headers.
+- **The engine** listens on a Unix socket by default. Listening on another host needs `NEXALWARE_ENGINE_TOKEN`.
+- **The action log** records each sensitive call before it runs, and an outcome cannot be changed once recorded.
+
+## Keeping your own setup safe
+
+1. **Never commit `.env`.** `nexalware agentos init` adds it to `.gitignore`; keep it there.
+2. **Keep `NEXALWARE_SECRETS_KEY` secret.** Anyone with it and your `.nexalware` folder can read your sign-ins. If it leaks, delete `.nexalware/sign-ins`, make a new key, and sign in again.
+3. **Use an approver.** Give agents that use risky tools `approver=` and read each request before saying yes.
+4. **Limit folders.** Use `toolbox.computer(can_only_use=[...])`, and `agents_can_only_use` in `nexalware.toml` on shared machines.
+5. **Only use MCP servers you trust.** A server's tools can do anything its maker built them to do. Leave out the tools you do not need with `never_use_these_tools`.
+6. **Keep AgentOS up to date** and restart the engine after upgrading.
+7. **Use a token** (`NEXALWARE_ENGINE_TOKEN`) whenever the engine listens on TCP.
+
+## Safe harbor
+
+We will not take legal action against anyone who, in good faith:
+- reports a problem to us privately as described above,
+- tests only on their own machines and accounts, not other people's data or systems,
+- avoids harming people, data and services, and stops once they have shown the problem,
+- gives us reasonable time to fix it before making it public.
+
+If you are unsure whether something you want to try is covered, ask us first at future@nexalware.com.

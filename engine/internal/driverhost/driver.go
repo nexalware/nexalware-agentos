@@ -27,12 +27,13 @@ const (
 	ProtocolVersion = "v1"
 	SocketEnv       = "NEXALWARE_DRIVER_SOCKET"
 	KindModel       = "model"
+	KindTool        = "tool"
 	maxMessageBytes = 64 << 20
 	maxLabel        = 128
 )
 
 // Kinds lists the driver kinds this engine runs.
-var Kinds = []string{KindModel}
+var Kinds = []string{KindModel, KindTool}
 
 // Supervision timings; tests shorten them.
 var (
@@ -485,6 +486,8 @@ func kindName(k driverv1.Kind) string {
 	switch k {
 	case driverv1.Kind_KIND_MODEL:
 		return KindModel
+	case driverv1.Kind_KIND_TOOL:
+		return KindTool
 	}
 	return "unspecified"
 }

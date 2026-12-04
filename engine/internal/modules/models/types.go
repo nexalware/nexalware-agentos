@@ -102,6 +102,7 @@ type Request struct {
 	Temperature *float64
 	Stop        []string
 	Tools       []ToolDef
+	WebSearch   bool
 }
 
 // FinishReason says why generation stopped.
@@ -122,6 +123,7 @@ type Usage struct {
 	OutputTokens     int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
+	WebSearches      int64
 }
 
 // Completion is a provider's whole reply.
@@ -132,6 +134,18 @@ type Completion struct {
 	Usage        Usage
 	ResponseID   string
 	Model        string
+	Sources      []Source
+}
+
+// Source is a web page a model found with its own web search.
+//
+// Fields:
+//
+//	Age: How old the page is, as the provider says it, e.g. "2 days ago"; may be empty.
+type Source struct {
+	URL   string
+	Title string
+	Age   string
 }
 
 // Event is a streamed piece of text, or the finished reply; tool calls arrive whole in End.

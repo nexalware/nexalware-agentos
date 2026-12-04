@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +89,11 @@ func TestDriverGetsOnlyItsSecretsAndTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "ACME_API_KEY,"+SocketEnv {
+	want := "ACME_API_KEY," + SocketEnv
+	if runtime.GOOS == "windows" {
+		want += ",SYSTEMROOT"
+	}
+	if got != want {
 		t.Errorf("driver environment = %q", got)
 	}
 }
