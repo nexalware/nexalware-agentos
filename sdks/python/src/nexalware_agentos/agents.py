@@ -61,6 +61,8 @@ _LATE_NOTE = (
 _NEVER_STARTED = "the tool never started: the run ended first"
 _log = logging.getLogger("nexalware_agentos")
 _MAX_CREW_AGENTS = 16
+CONVERSATION_STEPS = 1000
+CONVERSATION_SECONDS = 2 * 60 * 60
 _MAX_DEPTH = 3
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TOOL_WORKERS = 8
@@ -697,8 +699,12 @@ class Agent:
         crew_agents: How many crew agents the agent may run at once for big tasks, at most 16;
             0 turns them off and hides the advice about models that cannot lead them.
             ``helpers`` is its old name and still works, with a warning.
-        max_steps: Model calls per message; the engine's default is 8.
-        timeout: Seconds for the whole run; the engine's default is 120.
+        max_steps: Model calls per message; the engine's default is 8, or 50 for an agent that
+            uses the computer. In a terminal conversation (``agent.run()`` with no message) a
+            task has no step limit unless you set one.
+        timeout: Seconds for the whole run; the engine's default is 120, or 30 minutes for an
+            agent that uses the computer. In a terminal conversation a task may work for up to
+            two hours unless you set a timeout; the person can stop it with Ctrl+C.
         max_cost_usd: Stop the run before it costs more; models without a price are skipped.
         memory: Remember each conversation: the engine keeps its messages, by ``thread``, in
             the store its owner chose. Runs then need a thread.
@@ -1088,7 +1094,9 @@ class Agent:
         if user.role != "user":
             raise ValueError("the message must come from the user")
         start = pb.StartRun(
-            agent=self._spec(screen.memory if screen is not None else None),
+            agent=self._spec(
+                screen.memory if screen is not None else None, conversation=screen is not None
+            ),
             input=_message(user),
             folder=self.start_in_folder or os.getcwd(),
             user_secrets=dict(user_secrets or {}),
@@ -1138,8 +1146,15 @@ class Agent:
             self._advised = True
             warnings.warn(advice, AgentAdvice, stacklevel=2)
 
-    def _spec(self, memory: bool | None = None) -> pb.AgentSpec:
-        """Describe the agent for the engine; memory, when given, replaces the agent's own."""
+    def _spec(self, memory: bool | None = None, conversation: bool = False) -> pb.AgentSpec:
+        """Describe the agent for the engine.
+
+        Args:
+            memory: Replaces the agent's own memory setting, when given.
+            conversation: The run is a terminal conversation, where a person watches and can
+                stop it, so a task may work for up to two hours with no step limit unless the
+                developer set limits of their own.
+        """
         spec = pb.AgentSpec(
             name=self.name,
             model=self.model or "",
@@ -1150,8 +1165,12 @@ class Agent:
         limits = pb.AgentLimits()
         if self.max_steps is not None:
             limits.max_steps = self.max_steps
+        elif conversation:
+            limits.max_steps = CONVERSATION_STEPS
         if self.timeout is not None:
             limits.timeout_seconds = self.timeout
+        elif conversation:
+            limits.timeout_seconds = CONVERSATION_SECONDS
         if self.max_cost_usd is not None:
             limits.max_cost_usd = self.max_cost_usd
         if self.approval_timeout is not None:

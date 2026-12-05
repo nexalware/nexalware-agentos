@@ -120,6 +120,7 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 		if store != nil {
 			r.saveStopped(ctx, store, err)
 		}
+		r.log.Warn("agent run failed", "reason", reasonOf(ctx, err), "error", stoppedBecause(err))
 		r.ended(kindAgent, "failed", reasonOf(ctx, err), false)
 	}
 	close(r.events)

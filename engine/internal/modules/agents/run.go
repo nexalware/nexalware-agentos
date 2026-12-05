@@ -31,6 +31,14 @@ const cutOffNote = "Not run: your reply reached the most it may be while you wer
 	"were cut off. Write big content in parts: create the file with the first part using write_file, then add each " +
 	"next part in a later step with edit_file (or one file per step). Carry on from where you stopped."
 
+// fullNote tells the model its reply reached the most it may be before it finished.
+const fullNote = "Your reply reached the most it may be before you finished, so it was cut off. Carry on from exactly " +
+	"where it stopped, without repeating it. Keep each step small: think briefly, then write or call one tool at a time, " +
+	"and write big files in parts."
+
+// mostCutOffs is how many replies of a run may be cut off by their size before the run ends with what it has.
+const mostCutOffs = 3
+
 // unfinished is the answer when the model gave no text on the last step.
 const unfinished = "I couldn't finish this task within its limits."
 
@@ -166,6 +174,7 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 	r.firstNew = 1 + len(r.history)
 	reserve := r.spec.timeout * 15 / 100
 	base := 0
+	cutOffs := 0
 	for step := 1; ; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -196,6 +205,15 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 		}
 		if err != nil {
 			return nil, err
+		}
+		if completion.FinishReason == models.FinishLength && len(completion.ToolCalls) == 0 && !final && cutOffs < mostCutOffs {
+			cutOffs++
+			r.log.Warn("the model's reply was cut off by its size; it was told to carry on", "times", cutOffs)
+			if text := strings.TrimSpace(completion.Text); text != "" {
+				messages = append(messages, models.Message{Role: models.RoleAssistant, Parts: []models.Part{{Text: completion.Text}}})
+			}
+			messages = append(messages, models.Message{Role: models.RoleUser, Parts: []models.Part{{Text: fullNote}}})
+			continue
 		}
 		if (len(completion.ToolCalls) == 0 || final) && r.waiting() {
 			if text := strings.TrimSpace(completion.Text); text != "" {
@@ -235,7 +253,7 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 func (r *run) remember(done *agentosv1.RunCompleted) []models.Message {
 	var kept []models.Message
 	for _, m := range r.transcript[r.firstNew:] {
-		if m.Role == models.RoleUser && m.Text() == finalNote {
+		if m.Role == models.RoleUser && (m.Text() == finalNote || m.Text() == fullNote) {
 			continue
 		}
 		kept = append(kept, m)
@@ -273,6 +291,7 @@ func (r *run) step(ctx context.Context, messages []models.Message) (models.Compl
 		Tools:        r.toolDefs(),
 		Labels:       r.labels,
 		RequirePrice: r.spec.maxCost > 0 || r.s.maxCost > 0,
+		LongReplies:  true,
 	}
 	stepCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

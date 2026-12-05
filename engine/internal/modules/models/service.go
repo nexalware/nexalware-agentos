@@ -27,6 +27,12 @@ type Labels struct {
 }
 
 // ChatInput is one chat request; nil Fallbacks uses the defaults, empty turns fallback off.
+//
+// Fields:
+//
+//	LongReplies: With no MaxTokens, ask each model for up to longReply tokens, within what the catalog
+//	  says it can write, instead of its provider's default. Agents use it: a model that thinks before
+//	  answering spends part of its reply on thinking, and a step may write a whole file.
 type ChatInput struct {
 	Model          string
 	Messages       []Message
@@ -39,7 +45,11 @@ type ChatInput struct {
 	Tools          []ToolDef
 	RequirePrice   bool
 	WebSearch      bool
+	LongReplies    bool
 }
+
+// longReply is the most tokens a long reply asks for, where the model can write that many.
+const longReply = 20000
 
 // Result is a completed chat call.
 type Result struct {
@@ -258,10 +268,16 @@ func (s *Service) plan(in ChatInput) (*routing, []Route, error) {
 
 // request builds the provider request for one route.
 func (s *Service) request(in ChatInput, route Route) Request {
+	maxTokens := in.MaxTokens
+	if maxTokens == nil && in.LongReplies {
+		if m, ok := s.Router().Catalog().Lookup(route.Model); ok && m.MaxOutputTokens > 0 {
+			maxTokens = new(int(min(m.MaxOutputTokens, longReply)))
+		}
+	}
 	return Request{
 		Model:       route.Native,
 		Messages:    in.Messages,
-		MaxTokens:   in.MaxTokens,
+		MaxTokens:   maxTokens,
 		Temperature: in.Temperature,
 		Stop:        in.Stop,
 		Tools:       in.Tools,

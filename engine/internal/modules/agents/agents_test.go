@@ -991,6 +991,41 @@ func TestACallCutOffBySizeIsNotRunAndTheModelIsTold(t *testing.T) {
 	}
 }
 
+func TestAReplyCutOffBySizeCarriesOn(t *testing.T) {
+	h := newHarness(t, func(req models.Request) (models.Completion, error) {
+		if len(req.Messages) == 2 {
+			return models.Completion{Text: "Part one,", FinishReason: models.FinishLength, Usage: usage()}, nil
+		}
+		return models.Completion{Text: " part two.", FinishReason: models.FinishStop, Usage: usage()}, nil
+	}, say("unused"))
+
+	out := drive(startIn(t, t.Context(), h, agentSpec("writer"), "Write it", ""), nil)
+
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
+	seen := h.alpha.requests()
+	if len(seen) != 2 {
+		t.Fatalf("%d requests", len(seen))
+	}
+	got := texts(seen[1])
+	if len(got) != 3 || got[1] != "assistant:Part one," || !strings.Contains(got[2], "Carry on from exactly where it stopped") {
+		t.Fatalf("the model was told %q", got)
+	}
+}
+
+func TestAReplyCutOffAgainAndAgainStops(t *testing.T) {
+	h := newHarness(t, func(models.Request) (models.Completion, error) {
+		return models.Completion{FinishReason: models.FinishLength, Usage: usage()}, nil
+	}, say("unused"))
+
+	out := drive(startIn(t, t.Context(), h, agentSpec("writer"), "Write it", ""), nil)
+
+	if got := len(h.alpha.requests()); got != mostCutOffs+1 {
+		t.Fatalf("asked %d times, err %v", got, out.err)
+	}
+}
+
 func TestAStoppedTaskIsRememberedSoItCanCarryOn(t *testing.T) {
 	h := newHarness(t, func(req models.Request) (models.Completion, error) {
 		if toolResults(req) == 0 {
@@ -1017,5 +1052,18 @@ func TestAStoppedTaskIsRememberedSoItCanCarryOn(t *testing.T) {
 	if len(got) != 5 || got[0] != "user:Build the interlace project" || got[1] != "assistant:Making the folder." ||
 		!strings.HasPrefix(got[3], "assistant:I stopped before finishing this (the provider is down)") || got[4] != "user:Carry on" {
 		t.Fatalf("the next run saw %q", got)
+	}
+}
+
+func TestALongTaskMayTakeAThousandSteps(t *testing.T) {
+	var s spec
+	for steps, ok := range map[int32]bool{1000: true, 1001: false} {
+		err := s.applyLimits(&agentosv1.AgentLimits{MaxSteps: &steps})
+		if (err == nil) != ok {
+			t.Fatalf("%d steps: %v", steps, err)
+		}
+	}
+	if s.maxSteps != 1000 {
+		t.Fatalf("max steps %d", s.maxSteps)
 	}
 }

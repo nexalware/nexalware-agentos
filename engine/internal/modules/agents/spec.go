@@ -28,7 +28,7 @@ const (
 	maxApprovalTimeout     = time.Hour
 	maxCrewAgents          = 16
 	defaultMaxSteps        = 8
-	maxMaxSteps            = 100
+	maxMaxSteps            = 1000
 	defaultTimeout         = 120 * time.Second
 	computerMaxSteps       = 50
 	computerTimeout        = 30 * time.Minute

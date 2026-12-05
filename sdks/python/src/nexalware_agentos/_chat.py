@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -165,6 +166,7 @@ class Screen:
         console: Where everything is drawn.
         lock: Held while anything is printed, shared with :func:`ask_in_terminal`.
         working: The agent is answering, so the spinner comes back after a question.
+        started: When the agent started answering, to show how long it has worked; None when idle.
     """
 
     def __init__(self, console: Console, lock: threading.Lock) -> None:
@@ -180,17 +182,55 @@ class Screen:
         self._asking = 0
         self._state = threading.Lock()
         self.working = False
+        self.started: float | None = None
+        self._words = ""
+        self._stop_ticking = threading.Event()
 
     def busy(self, words: str) -> None:
         """Show a spinner with what the agent is doing, unless a question is on screen."""
         with self._state:
+            self._words = words
             if self._asking or not self.console.is_terminal:
                 return
+            shown = self._with_time(words)
             if self._status is None:
-                self._status = self.console.status(Text(words, style="dim"), spinner="dots")
+                self._status = self.console.status(shown, spinner="dots")
                 self._status.start()
             else:
-                self._status.update(Text(words, style="dim"))
+                self._status.update(shown)
+
+    def _with_time(self, words: str) -> Text:
+        """What the spinner says, with how long the agent has been working once it is a while."""
+        text = Text(words, style="dim")
+        if self.started is not None:
+            seconds = int(time.monotonic() - self.started)
+            if seconds >= TIME_SHOWN_AFTER:
+                text.append(f"  {seconds}s", style="dim")
+        return text
+
+    def tick(self) -> None:
+        """Bring the spinner's time up to date."""
+        with self._state:
+            if self._status is not None and not self._asking:
+                self._status.update(self._with_time(self._words))
+
+    def start_working(self) -> None:
+        """Note that the agent started answering, and keep the spinner's time ticking."""
+        self.working = True
+        self.started = time.monotonic()
+        self._stop_ticking.clear()
+
+        def keep_ticking() -> None:
+            while not self._stop_ticking.wait(1.0):
+                self.tick()
+
+        threading.Thread(target=keep_ticking, name="spinner-time", daemon=True).start()
+
+    def stop_working(self) -> None:
+        """Note that the agent finished answering."""
+        self.working = False
+        self.started = None
+        self._stop_ticking.set()
 
     def quiet(self) -> None:
         """Stop the spinner."""
@@ -255,6 +295,7 @@ DEFAULT_TITLE = "Nexalware AgentOS"
 TAGLINE = "The open-source operating system for AI agents"
 POWERED = "Powered by Nexalware AgentOS"
 DIFF_LINES = 20
+TIME_SHOWN_AFTER = 5
 
 
 def _new_line_hint() -> str:
@@ -404,7 +445,8 @@ class Conversation:
         )
         written = ""
         self._named = False
-        self.screen.working = True
+        self._spoke = False
+        self.screen.start_working()
         self.screen.busy("Thinking")
         try:
             with run:
@@ -447,7 +489,7 @@ class Conversation:
                 return
             self._failed(error)
         finally:
-            self.screen.working = False
+            self.screen.stop_working()
             self.screen.quiet()
 
     def _name(self) -> None:
@@ -458,6 +500,7 @@ class Conversation:
 
     def _speak(self, markdown: str) -> None:
         """Draw finished blocks of the answer under the agent's name."""
+        self._spoke = True
         self._name()
         self.screen.show(Padding(Markdown(markdown), (0, 0, 0, 2)))
 
@@ -501,10 +544,17 @@ class Conversation:
         )
 
     def _finished(self, reply: AgentReply, model: str) -> None:
-        """Note the answer and draw its footer."""
+        """Note the answer and draw its footer.
+
+        An answer that was not streamed, such as the note of a run that stopped, is drawn here.
+        """
         self.last = reply
         self.answers += 1
         self.spent += reply.cost_usd or 0.0
+        if not self._spoke and reply.text.strip():
+            self._speak(_ask.safe_text(reply.text))
+        if reply.incomplete and self.remember:
+            self.screen.show(Text(CARRY_ON, style="dim"))
         self.screen.show(_footer(reply, model), justify="right")
         self.screen.show("")
 

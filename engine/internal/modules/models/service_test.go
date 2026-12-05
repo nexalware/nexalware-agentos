@@ -21,6 +21,7 @@ type fake struct {
 	pieces []string
 	mu     sync.Mutex
 	calls  []string
+	limits []*int
 	closed bool
 }
 
@@ -70,6 +71,7 @@ func (f *fake) record(req Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, req.Model)
+	f.limits = append(f.limits, req.MaxTokens)
 }
 
 func (f *fake) wait(ctx context.Context) error {
@@ -507,5 +509,36 @@ func TestOnlyAMissingModelIsRemembered(t *testing.T) {
 	}
 	if len(h.missing) > maxPausedModels {
 		t.Errorf("remembered %d models, more than %d", len(h.missing), maxPausedModels)
+	}
+}
+
+func TestLongRepliesAskForWhatTheModelCanWrite(t *testing.T) {
+	b := &fake{name: "beta", pieces: []string{"b"}}
+	h := newHarness(t, testCatalog(), providers(b), 0)
+	asked := 300
+
+	for _, in := range []ChatInput{
+		{Model: "beta/std", Messages: userSays("hi"), LongReplies: true},
+		{Model: "beta/top", Messages: userSays("hi"), LongReplies: true},
+		{Model: "beta/std", Messages: userSays("hi")},
+		{Model: "beta/std", Messages: userSays("hi"), LongReplies: true, MaxTokens: &asked},
+	} {
+		if _, err := h.service.Chat(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var got []string
+	for _, limit := range b.limits {
+		if limit == nil {
+			got = append(got, "default")
+		} else {
+			got = append(got, fmt.Sprint(*limit))
+		}
+	}
+	if strings.Join(got, ",") != "1000,default,default,300" {
+		t.Fatalf("asked for %v", got)
 	}
 }
