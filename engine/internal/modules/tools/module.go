@@ -13,9 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/nexalware/agentos/engine/internal/driverhost"
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/oauth"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/oauth"
 )
 
 const moduleName = "tools"

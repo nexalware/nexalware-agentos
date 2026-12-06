@@ -19,7 +19,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
 )
 
 // Protocol and environment names shared with drivers.

@@ -23,7 +23,7 @@ func build(dir, name string) (string, error) {
 	if runtime.GOOS == "windows" {
 		path += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", path, "github.com/nexalware/agentos/engine/internal/driverhost/"+name)
+	cmd := exec.Command("go", "build", "-o", path, "github.com/nexalware/nexalware-agentos/engine/internal/driverhost/"+name)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", &BuildError{Output: string(out), Err: err}
 	}

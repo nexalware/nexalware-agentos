@@ -172,7 +172,7 @@ So **installing a driver means trusting it**, as with any program, and the docs 
 ### 4. The driver kit
 
 The driver kit makes writing a driver an afternoon's work:
-- **A Go package:** `github.com/nexalware/agentos/engine/driverkit`. It does the handshake, serving, health checks and error mapping, so a model driver is one type with `Complete` and `Stream` methods.
+- **A Go package:** `github.com/nexalware/nexalware-agentos/engine/driverkit`. It does the handshake, serving, health checks and error mapping, so a model driver is one type with `Complete` and `Stream` methods.
 - **Commands:**
   - `nexalware agentos driver new <name> -kind model` creates a working driver project
   - `nexalware agentos driver test <command>` runs the driver conformance scenarios against it
@@ -185,7 +185,7 @@ The driver kit makes writing a driver an afternoon's work:
 Once sections 1 to 4 have settled the kernel's API, it becomes public:
 
 ```go
-import "github.com/nexalware/agentos/engine"
+import "github.com/nexalware/nexalware-agentos/engine"
 
 e, err := engine.New(engine.Options{
     Config:  "nexalware.toml",
@@ -231,7 +231,7 @@ Phase 3 follows section 3, with these details settled while building it:
 
 ### As built in Phase 5
 
-- **The package is the module root,** `github.com/nexalware/agentos/engine`, as section 5 shows.
+- **The package is the module root,** `github.com/nexalware/nexalware-agentos/engine`, as section 5 shows.
 - **Modules are opaque.** `engine.Models()` returns a `Module` value. Programs choose built-in modules but cannot write their own yet, because the `Env` and `Registrar` types are still internal. Custom modules wait until agents and memory have tested the module API.
 - **Two ways to serve.** By default the engine serves SDKs on its socket and the program in memory. `InProcess` serves only the program, with no socket.
 - **`WaitReady`** waits until the engine serves and every driver's models have joined routing. Without it, a call made at start-up could find a driver's models still skipped.

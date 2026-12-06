@@ -33,13 +33,13 @@ Everyone who takes part follows our [Code of Conduct](CODE_OF_CONDUCT.md).
 | Tests for behaviour that has none yet | New dependencies |
 | Making something work on another operating system | Large refactors |
 
-For anything in the right column, [open an issue](https://github.com/nexalware/agentos/issues/new/choose) first so we can agree on the design before you spend time on it. Larger decisions are written up as architecture decision records (ADRs) in [`docs/adr`](docs/adr). Read the ones that touch your change.
+For anything in the right column, [open an issue](https://github.com/nexalware/nexalware-agentos/issues/new/choose) first so we can agree on the design before you spend time on it. Larger decisions are written up as architecture decision records (ADRs) in [`docs/adr`](docs/adr). Read the ones that touch your change.
 
 **Security problems** never go in an issue. Follow [SECURITY.md](SECURITY.md).
 
 ## Before you start
 
-1. Look through the [open issues](https://github.com/nexalware/agentos/issues) to check that nobody else is working on the same thing.
+1. Look through the [open issues](https://github.com/nexalware/nexalware-agentos/issues) to check that nobody else is working on the same thing.
 2. For a new issue, use one of the templates: **Bug report** or **Feature request**.
 3. Comment on the issue to say you are working on it.
 

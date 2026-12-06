@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package nexalware.agentos.driver.v1;
 
-option go_package = "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1;driverv1";
+option go_package = "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1;driverv1";
 
 // DriverService is served by every driver.
 service DriverService {

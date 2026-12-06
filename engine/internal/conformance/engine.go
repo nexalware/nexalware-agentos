@@ -16,9 +16,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
-	"github.com/nexalware/agentos/engine"
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/transport"
+	"github.com/nexalware/nexalware-agentos/engine"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/transport"
 )
 
 const testCatalog = `

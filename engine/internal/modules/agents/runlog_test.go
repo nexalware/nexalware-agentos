@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 // ends returns the "agent run ended" lines of a JSON log, by kind.

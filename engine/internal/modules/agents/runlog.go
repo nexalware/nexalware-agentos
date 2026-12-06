@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 // Kinds of run in the owner's log.

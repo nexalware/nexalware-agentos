@@ -15,8 +15,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/nexalware/agentos/engine/internal/dotenv"
-	"github.com/nexalware/agentos/engine/internal/driverhost"
+	"github.com/nexalware/nexalware-agentos/engine/internal/dotenv"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost"
 )
 
 // DefaultListen is where the engine listens unless told otherwise.

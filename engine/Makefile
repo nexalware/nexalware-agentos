@@ -32,8 +32,8 @@ live:
 
 proto:
 	protoc --proto_path=../proto \
-	  --go_out=gen --go_opt=module=github.com/nexalware/agentos/engine/gen \
-	  --go-grpc_out=gen --go-grpc_opt=module=github.com/nexalware/agentos/engine/gen \
+	  --go_out=gen --go_opt=module=github.com/nexalware/nexalware-agentos/engine/gen \
+	  --go-grpc_out=gen --go-grpc_opt=module=github.com/nexalware/nexalware-agentos/engine/gen \
 	  nexalware/agentos/v1/engine.proto nexalware/agentos/driver/v1/driver.proto
 
 proto-check:

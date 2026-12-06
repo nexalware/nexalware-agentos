@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
-	"github.com/nexalware/agentos/engine/internal/driverhost/drivertest"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost/drivertest"
 )
 
 var testDriver string

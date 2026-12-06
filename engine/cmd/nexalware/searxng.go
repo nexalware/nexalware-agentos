@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 const searxngUsage = `usage: nexalware agentos searxng <command>

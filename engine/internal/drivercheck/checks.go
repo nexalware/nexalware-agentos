@@ -15,8 +15,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
-	"github.com/nexalware/agentos/engine/internal/driverhost"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost"
 )
 
 // checkIdentity requires a name and version in the handshake, for the engine's logs and status.

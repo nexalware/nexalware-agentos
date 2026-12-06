@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 // withToolbox gives the harness a toolbox with the owner's settings and its own engine folder.

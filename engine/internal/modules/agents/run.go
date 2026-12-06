@@ -14,10 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/modules/actions"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 // dataNote is added to every agent's instructions to limit prompt injection through tool output.

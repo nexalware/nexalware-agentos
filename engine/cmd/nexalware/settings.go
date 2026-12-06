@@ -5,12 +5,12 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/actions"
-	"github.com/nexalware/agentos/engine/internal/modules/agents"
-	"github.com/nexalware/agentos/engine/internal/modules/memory"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/agents"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/memory"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 const settingsTemplate = `# Nexalware AgentOS settings for this computer.

@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nexalware/agentos/engine"
+	"github.com/nexalware/nexalware-agentos/engine"
 )
 
 // version is set at release time with -ldflags.

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/modules/actions"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 const crewAgentsCatalog = `

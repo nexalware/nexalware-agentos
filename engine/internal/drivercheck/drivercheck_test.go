@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nexalware/agentos/engine/internal/driverhost/drivertest"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost/drivertest"
 )
 
 func TestHandWrittenDriverIsCheckedHonestly(t *testing.T) {

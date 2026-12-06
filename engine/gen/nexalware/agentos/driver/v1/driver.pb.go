@@ -2017,7 +2017,7 @@ const file_nexalware_agentos_driver_v1_driver_proto_rawDesc = "" +
 	"Synthesize\x12..nexalware.agentos.driver.v1.SynthesizeRequest\x1a/.nexalware.agentos.driver.v1.SynthesizeResponse2\xe8\x01\n" +
 	"\x11ToolDriverService\x12j\n" +
 	"\tListTools\x12-.nexalware.agentos.driver.v1.ListToolsRequest\x1a..nexalware.agentos.driver.v1.ListToolsResponse\x12g\n" +
-	"\bCallTool\x12,.nexalware.agentos.driver.v1.CallToolRequest\x1a-.nexalware.agentos.driver.v1.CallToolResponseBNZLgithub.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1;driverv1b\x06proto3"
+	"\bCallTool\x12,.nexalware.agentos.driver.v1.CallToolRequest\x1a-.nexalware.agentos.driver.v1.CallToolResponseBXZVgithub.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1;driverv1b\x06proto3"
 
 var (
 	file_nexalware_agentos_driver_v1_driver_proto_rawDescOnce sync.Once

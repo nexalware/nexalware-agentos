@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 func TestApprovalsCanBeListedAndForgotten(t *testing.T) {

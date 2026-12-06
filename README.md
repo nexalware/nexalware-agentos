@@ -1626,7 +1626,7 @@ Contributions are welcome: bug reports, fixes, documentation, examples and new S
 
 ## Support
 
-Questions, bugs and ideas go in [GitHub issues](https://github.com/nexalware/agentos/issues). See [SUPPORT.md](SUPPORT.md).
+Questions, bugs and ideas go in [GitHub issues](https://github.com/nexalware/nexalware-agentos/issues). See [SUPPORT.md](SUPPORT.md).
 
 ## Security
 

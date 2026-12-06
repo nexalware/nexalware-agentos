@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/modules/models"
-	"github.com/nexalware/agentos/engine/internal/storage"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/storage"
 )
 
 // Store kinds.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 )
 
 // inFolder runs the test in a new folder with an mcp.json of two servers.

@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package nexalware.agentos.v1;
 
-option go_package = "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1;agentosv1";
+option go_package = "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1;agentosv1";
 
 // Engine is the protocol between Nexalware AgentOS SDKs and the AgentOS engine.
 service Engine {

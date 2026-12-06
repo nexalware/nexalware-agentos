@@ -37,7 +37,7 @@ The SDK and engine talk over a **versioned gRPC protocol** defined in `proto/nex
 |---|---|---|
 | Python | `pip install nexalware-agentos` | Platform wheels include the engine binary; the SDK starts it automatically |
 | TypeScript | `npm install @nexalware/agentos` | Per-platform optional packages carry the binary, as esbuild does; started automatically |
-| Go | `go get github.com/nexalware/agentos` | Can run the engine in-process as a Go library, or connect to a running engine |
+| Go | `go get github.com/nexalware/nexalware-agentos` | Can run the engine in-process as a Go library, or connect to a running engine |
 
 ### Three ways to run, same engine
 

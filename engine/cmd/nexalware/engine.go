@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 )
 
 const (

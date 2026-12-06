@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/oauth/oauthtest"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/oauth/oauthtest"
 )
 
 // freeAddress is a return address on this computer on a port nobody uses.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 )
 
 // Settings is the [models] section of nexalware.toml.

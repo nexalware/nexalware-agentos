@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/storage"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/storage"
 )
 
 // logs returns a SQLite log always, and a Postgres one when NEXALWARE_TEST_POSTGRES_URL is set.

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/mcp"
+	"github.com/nexalware/nexalware-agentos/engine/internal/mcp"
 )
 
 // installTime is how long downloading and starting a server once may take.

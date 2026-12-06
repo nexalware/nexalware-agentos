@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/mcp"
-	"github.com/nexalware/agentos/engine/internal/oauth"
+	"github.com/nexalware/nexalware-agentos/engine/internal/mcp"
+	"github.com/nexalware/nexalware-agentos/engine/internal/oauth"
 )
 
 const (

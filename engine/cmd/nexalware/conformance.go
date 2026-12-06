@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/nexalware/agentos/engine/internal/conformance"
+	"github.com/nexalware/nexalware-agentos/engine/internal/conformance"
 )
 
 const conformanceUsage = `usage: nexalware agentos conformance [-run text] [-v] [-scenarios dir] -- <runner command>

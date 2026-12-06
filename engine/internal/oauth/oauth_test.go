@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/oauth"
-	"github.com/nexalware/agentos/engine/internal/oauth/oauthtest"
+	"github.com/nexalware/nexalware-agentos/engine/internal/oauth"
+	"github.com/nexalware/nexalware-agentos/engine/internal/oauth/oauthtest"
 )
 
 // landing is the page the browser comes back to; it hands over the code and state it got.

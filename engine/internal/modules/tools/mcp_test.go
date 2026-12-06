@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 )
 
 func TestMain(m *testing.M) {

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 const ollamaUsage = `usage: nexalware agentos ollama <command>

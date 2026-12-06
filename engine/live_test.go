@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexalware/agentos/engine"
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 )
 
 // TestLiveAgentRuns runs a real agent with a tool on each configured provider, several at once.

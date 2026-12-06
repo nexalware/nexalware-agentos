@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nexalware-agentos"
-version = "0.2.0a5"
+version = "0.2.0a6"
 description = "Python SDK for Nexalware AgentOS, the open-source agent OS."
 readme = "README.md"
 license = "Apache-2.0"
@@ -33,10 +33,10 @@ dev = ["pytest>=8", "mypy>=1.15", "ruff>=0.11", "types-protobuf", "grpc-stubs"]
 nexalware = "nexalware_agentos._cli:main"
 
 [project.urls]
-Homepage = "https://github.com/nexalware/agentos"
-Documentation = "https://github.com/nexalware/agentos/tree/main/sdks/python#readme"
-Issues = "https://github.com/nexalware/agentos/issues"
-Source = "https://github.com/nexalware/agentos"
+Homepage = "https://github.com/nexalware/nexalware-agentos"
+Documentation = "https://github.com/nexalware/nexalware-agentos/tree/main/sdks/python#readme"
+Issues = "https://github.com/nexalware/nexalware-agentos/issues"
+Source = "https://github.com/nexalware/nexalware-agentos"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nexalware_agentos"]
