@@ -61,8 +61,8 @@ For anything in the right column, [open an issue](https://github.com/nexalware/n
 **Step 1. Fork and clone.** Fork the repository on GitHub, then:
 
 ```bash
-git clone https://github.com/<your-name>/agentos.git
-cd agentos
+git clone https://github.com/<your-name>/nexalware-agentos.git
+cd nexalware-agentos
 ```
 
 **Step 2. Build and check the engine.**
