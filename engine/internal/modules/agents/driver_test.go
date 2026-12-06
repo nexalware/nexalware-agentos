@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/driverhost"
-	"github.com/nexalware/agentos/engine/internal/driverhost/drivertest"
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/actions"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost/drivertest"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 // withToolDriver starts the test tool driver, made with the driver kit, as "weather", and gives it

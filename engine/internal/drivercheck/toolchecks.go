@@ -11,7 +11,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
 )
 
 var toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)

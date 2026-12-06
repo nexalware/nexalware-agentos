@@ -20,9 +20,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/kernel"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 // liveTemperatures are what the weather tool reports, so the right answer is known.

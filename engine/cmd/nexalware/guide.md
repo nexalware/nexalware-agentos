@@ -188,7 +188,7 @@ Nothing is downloaded unless you run these commands yourself.
 
 ## Need more help?
 
-- Full guide and examples: https://github.com/nexalware/agentos
+- Full guide and examples: https://github.com/nexalware/nexalware-agentos
 - Website: https://nexalware.com/agentos
 
 Happy building!

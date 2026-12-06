@@ -1,4 +1,4 @@
-module github.com/nexalware/agentos/engine
+module github.com/nexalware/nexalware-agentos/engine
 
 go 1.27.4
 

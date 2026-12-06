@@ -1,7 +1,7 @@
 package driverkit
 
 import (
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
 )
 
 // chatNames lists the chat models' names.

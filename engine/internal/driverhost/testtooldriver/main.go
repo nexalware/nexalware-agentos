@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/nexalware/agentos/engine/driverkit"
+	"github.com/nexalware/nexalware-agentos/engine/driverkit"
 )
 
 // weather offers a forecast, an alert that sends a message, a tool that always fails, and one the

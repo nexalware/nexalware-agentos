@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nexalware/agentos/engine/internal/oauth"
+	"github.com/nexalware/nexalware-agentos/engine/internal/oauth"
 )
 
 // Server is the fake server and its sign-in service.

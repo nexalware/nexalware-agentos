@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nexalware/agentos/engine/internal/drivercheck"
-	"github.com/nexalware/agentos/engine/internal/drivertemplate"
+	"github.com/nexalware/nexalware-agentos/engine/internal/drivercheck"
+	"github.com/nexalware/nexalware-agentos/engine/internal/drivertemplate"
 )
 
 func TestGeneratedDriversPassDriverTest(t *testing.T) {

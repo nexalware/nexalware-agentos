@@ -3,7 +3,7 @@ package models
 import (
 	"fmt"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 )
 
 // FromProto converts and validates one protocol message, for other modules.

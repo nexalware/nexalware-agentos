@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/transport"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/transport"
 )
 
 const runnerModeEnv = "NEXALWARE_CONFORMANCE_TEST_RUNNER"

@@ -4,6 +4,13 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.2.0a6] - 2026-12-06
+
+### Changed
+- The GitHub repository is now `github.com/nexalware/nexalware-agentos`, the same name as the Python package. Old `github.com/nexalware/agentos` links still open the new address. Links on the PyPI page, in the docs, in the `AGENTOS.md` guide that `init` writes, and in driver projects made by `nexalware agentos driver new` now use the new address.
+- The Go module is now `github.com/nexalware/nexalware-agentos/engine` (was `github.com/nexalware/agentos/engine`). Go code that embeds the engine or builds a driver changes its imports to the new path; nothing else changes. The Python package name, `import nexalware_agentos`, the `nexalware` commands and the protocol are the same.
+- The package's one-line description on PyPI now says what it is for: building any AI agent, from coding assistants to voice assistants to automations for your apps, with any AI model, on your own machine.
+
 ## [0.2.0a5] - 2026-12-05
 
 ### Changed
@@ -104,7 +111,7 @@ Everything since the first open-source release; 0.2.0a1 was an early preview of 
 - `Status` reports each driver's state, version and restarts; `nexalware agentos engine status` shows them.
 - Go driver kit `driverkit`: a model driver is one type with `Models` and `Complete`; the kit does the handshake, health, serving, shutdown and error mapping.
 - `nexalware agentos driver new` creates a working driver project; `nexalware agentos driver test` starts a driver as the engine would and checks it against the driver protocol.
-- Public Go package `github.com/nexalware/agentos/engine`: embed the engine with `engine.New`, `Run`, `WaitReady` and an in-process `Client`. `nexalware-engine` and the conformance suite now use it.
+- Public Go package `github.com/nexalware/nexalware-agentos/engine`: embed the engine with `engine.New`, `Run`, `WaitReady` and an in-process `Client`. `nexalware-engine` and the conformance suite now use it.
 - Driver models without a tier are listed by `ListModels`.
 - Voice fallback across providers: `SpeakRequest.voices` lists voices in order of preference, and each model uses the first it offers. The catalog adds OpenAI's `gpt-4o-mini-tts`, `tts-1` and `whisper-1`.
 - Rate-limit errors carry a `RetryInfo` detail and say how long to wait, also when every model was skipped while paused.

@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
 )
 
 type fake struct {

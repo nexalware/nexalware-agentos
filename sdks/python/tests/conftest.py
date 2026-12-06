@@ -162,7 +162,7 @@ def tool_driver(folder: Path) -> str:
             "build",
             "-o",
             str(program),
-            "github.com/nexalware/agentos/engine/internal/driverhost/testtooldriver",
+            "github.com/nexalware/nexalware-agentos/engine/internal/driverhost/testtooldriver",
         ],
         cwd=ENGINE_SOURCE,
         check=True,

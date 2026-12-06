@@ -6873,7 +6873,7 @@ const file_nexalware_agentos_v1_engine_proto_rawDesc = "" +
 	"\tSignInMcp\x12&.nexalware.agentos.v1.SignInMcpRequest\x1a$.nexalware.agentos.v1.SignInMcpEvent0\x01\x12e\n" +
 	"\fFinishSignIn\x12).nexalware.agentos.v1.FinishSignInRequest\x1a*.nexalware.agentos.v1.FinishSignInResponse\x12b\n" +
 	"\vListSignIns\x12(.nexalware.agentos.v1.ListSignInsRequest\x1a).nexalware.agentos.v1.ListSignInsResponse\x12V\n" +
-	"\aSignOut\x12$.nexalware.agentos.v1.SignOutRequest\x1a%.nexalware.agentos.v1.SignOutResponseBHZFgithub.com/nexalware/agentos/engine/gen/nexalware/agentos/v1;agentosv1b\x06proto3"
+	"\aSignOut\x12$.nexalware.agentos.v1.SignOutRequest\x1a%.nexalware.agentos.v1.SignOutResponseBRZPgithub.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1;agentosv1b\x06proto3"
 
 var (
 	file_nexalware_agentos_v1_engine_proto_rawDescOnce sync.Once

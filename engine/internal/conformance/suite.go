@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nexalware/agentos/engine/conformance"
+	"github.com/nexalware/nexalware-agentos/engine/conformance"
 )
 
 const (

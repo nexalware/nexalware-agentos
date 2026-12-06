@@ -140,7 +140,7 @@ The protocol is in [`proto/nexalware/agentos/driver/v1/driver.proto`](../proto/n
 
 ### Writing a driver
 
-The Go driver kit, `github.com/nexalware/agentos/engine/driverkit`, does the handshake, health checks, serving, shutdown and error mapping. A model driver is one type with `Models` and `Complete`, plus `Stream`, `Transcribe` or `Synthesize` if it offers them:
+The Go driver kit, `github.com/nexalware/nexalware-agentos/engine/driverkit`, does the handshake, health checks, serving, shutdown and error mapping. A model driver is one type with `Models` and `Complete`, plus `Stream`, `Transcribe` or `Synthesize` if it offers them:
 
 ```bash
 nexalware agentos driver new acme-llm -kind model     # a working project that serves an echo model

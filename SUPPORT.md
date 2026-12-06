@@ -6,9 +6,9 @@
 |---|---|
 | Learn how to use AgentOS | The [README](README.md), the [Python SDK README](sdks/python), and the [documentation](https://docs.nexalware.com/docs) |
 | Fix a common problem | [Troubleshooting](README.md#troubleshooting) in the README |
-| Report a bug | [Open a bug report](https://github.com/nexalware/agentos/issues/new?template=bug_report.yml) |
-| Suggest a feature | [Open a feature request](https://github.com/nexalware/agentos/issues/new?template=feature_request.yml) |
-| Ask a question | [Search the issues](https://github.com/nexalware/agentos/issues?q=is%3Aissue), then open one if nobody has asked |
+| Report a bug | [Open a bug report](https://github.com/nexalware/nexalware-agentos/issues/new?template=bug_report.yml) |
+| Suggest a feature | [Open a feature request](https://github.com/nexalware/nexalware-agentos/issues/new?template=feature_request.yml) |
+| Ask a question | [Search the issues](https://github.com/nexalware/nexalware-agentos/issues?q=is%3Aissue), then open one if nobody has asked |
 | Report a security problem | **Not in an issue.** Follow [SECURITY.md](SECURITY.md) |
 | Report behaviour that breaks the Code of Conduct | future@nexalware.com, as described in the [Code of Conduct](CODE_OF_CONDUCT.md) |
 

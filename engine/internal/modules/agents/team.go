@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 // child prepares the run of an agent used as a tool: it starts fresh, with no memory of the

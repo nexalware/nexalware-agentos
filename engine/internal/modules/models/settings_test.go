@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 )
 
 func env(values map[string]string) func(string) string {

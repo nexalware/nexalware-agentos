@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 )
 
 // limited returns a toolbox whose owner lets agents use only the given folders.

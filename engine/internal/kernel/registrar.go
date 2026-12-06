@@ -7,7 +7,7 @@ import (
 
 	"google.golang.org/grpc"
 
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 )
 
 // Registrar assembles the one Engine service of the protocol from the methods each

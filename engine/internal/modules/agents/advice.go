@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nexalware/agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 )
 
 // advice tells the developer in plain words when an agent's model cannot lead crew agents or may make

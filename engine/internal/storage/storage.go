@@ -17,7 +17,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
-	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 )
 
 // Kinds of database.

@@ -10,9 +10,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nexalware/agentos/engine/internal/drivercheck"
-	"github.com/nexalware/agentos/engine/internal/drivertemplate"
-	"github.com/nexalware/agentos/engine/internal/kernel"
+	"github.com/nexalware/nexalware-agentos/engine/internal/drivercheck"
+	"github.com/nexalware/nexalware-agentos/engine/internal/drivertemplate"
+	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 )
 
 // driverGoVersion is the go line of generated drivers; it matches the engine's go.mod.

@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/nexalware/agentos/engine"
-	agentosv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/v1"
+	"github.com/nexalware/nexalware-agentos/engine"
+	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 )
 
 func main() {

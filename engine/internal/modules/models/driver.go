@@ -16,8 +16,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	driverv1 "github.com/nexalware/agentos/engine/gen/nexalware/agentos/driver/v1"
-	"github.com/nexalware/agentos/engine/internal/driverhost"
+	driverv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/driver/v1"
+	"github.com/nexalware/nexalware-agentos/engine/internal/driverhost"
 )
 
 const (

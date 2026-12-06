@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"text/tabwriter"
 
-	"github.com/nexalware/agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 const approvalsUsage = `usage: nexalware agentos approvals <command>

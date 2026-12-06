@@ -19,7 +19,7 @@ AgentOS runs on your own machines. It holds your model keys, runs commands for a
 
 Report privately in one of two ways:
 
-1. **GitHub (preferred):** open the repository's **Security** tab and choose **[Report a vulnerability](https://github.com/nexalware/agentos/security/advisories/new)**.
+1. **GitHub (preferred):** open the repository's **Security** tab and choose **[Report a vulnerability](https://github.com/nexalware/nexalware-agentos/security/advisories/new)**.
 2. **Email:** future@nexalware.com, with "SECURITY" in the subject.
 
 ## What to include
