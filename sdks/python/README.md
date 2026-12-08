@@ -2,7 +2,7 @@
 
 Nexalware AgentOS is an open-source agent OS. A small engine runs on your own machine or server, and your code talks to it through this SDK. Your keys, prompts and data never pass through Nexalware.
 
-**Website:** [nexalware.com/agentos](https://www.nexalware.com/agentos) · **Documentation:** [docs.nexalware.com](https://docs.nexalware.com/docs)
+**Website:** [nexalware.com/agentos](https://www.nexalware.com/agentos) · **Documentation:** [docs.nexalware.com](https://docs.nexalware.com/docs/agentos)
 
 What this SDK gives you:
 
@@ -31,7 +31,7 @@ The engine comes inside this package: one small, light program with nothing else
 
 Keys and settings you change later are picked up on the next call, with no restart. `.env` holds secrets and stays private; `nexalware.toml` holds no secrets, so commit it and your team shares the same behaviour.
 
-<!-- This section is copied from docs/use-cases.md; change it there and copy it to README.md and sdks/python/README.md. -->
+<!-- This section is copied from the docs site (github.com/nexalware/docs, content/docs/agentos/python/use-cases.mdx); change it there and copy it here. -->
 ## Use cases, with complete code
 
 Every example below is complete: every import, every function and every value is in the code, so you can copy it into a file and run it. Pick the one closest to what you are building.

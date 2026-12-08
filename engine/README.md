@@ -5,7 +5,7 @@
 
 The engine is the kernel of Nexalware AgentOS: one program that holds all of its logic and runs on the developer's own machine, server or edge device. SDKs in Python, TypeScript and Go are thin clients of it ([ADR 0003](../docs/adr/0003-go-engine-and-thin-sdks.md)). This version contains the models, agents, memory, actions and tools modules; workflows and agent-to-agent (A2A) follow.
 
-**Website:** [nexalware.com/agentos](https://www.nexalware.com/agentos) · **Documentation:** [docs.nexalware.com](https://docs.nexalware.com/docs)
+**Website:** [nexalware.com/agentos](https://www.nexalware.com/agentos) · **Documentation:** [docs.nexalware.com](https://docs.nexalware.com/docs/agentos)
 
 ## Quick start
 
