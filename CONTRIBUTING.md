@@ -214,6 +214,6 @@ Maintainers make releases. The version lives in [`sdks/python/pyproject.toml`](s
 - [Python SDK README](sdks/python): every Python API
 - [Engine README](engine): commands, configuration, drivers
 - [Architecture decisions](docs/adr)
-- [Documentation](https://docs.nexalware.com/docs) and the [website](https://www.nexalware.com/agentos)
+- [Documentation](https://docs.nexalware.com/docs/agentos) and the [website](https://www.nexalware.com/agentos)
 - [SUPPORT.md](SUPPORT.md): where to ask questions
 - [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments) and the [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html)

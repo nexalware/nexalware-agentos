@@ -4,6 +4,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+The first release without a pre-release tag, so PyPI no longer marks it as a pre-release. AgentOS is still 0.x: names and settings may change between minor versions, and the CHANGELOG lists every change.
+
+### Changed
+- The README is short: what AgentOS is, a quick start, what you get, safety, examples, the roadmap and how to run the tests, with a CI badge. Everything else moved to the documentation site, [docs.nexalware.com/docs/agentos](https://docs.nexalware.com/docs/agentos), laid out so each SDK gets the same pages: shared pages (how it works, configuration, the command line, the security model, troubleshooting) and, for Python, getting started, the 29 use cases and the guides.
+- `SECURITY.md` has a security model, including what a prompt injection can try and what stops it, and what AgentOS cannot stop.
+- The README's roadmap says plainly what is not there yet: the TypeScript and Go SDKs, the Windows sandbox, runs that resume after the engine restarts, tracing export (OpenTelemetry) and automatic tests for agent behaviour.
+- Documentation links in the READMEs, `SUPPORT.md` and `CONTRIBUTING.md` point to the AgentOS pages on docs.nexalware.com.
+
 ## [0.2.0a6] - 2026-12-06
 
 ### Changed

@@ -9,7 +9,7 @@ AgentOS runs on your own machines. It holds your model keys, runs commands for a
 - [What happens next](#what-happens-next)
 - [Supported versions](#supported-versions)
 - [Scope](#scope)
-- [How AgentOS protects you](#how-agentos-protects-you)
+- [Security model](#security-model): [what protects you](#what-protects-you) · [prompt injection](#prompt-injection)
 - [Keeping your own setup safe](#keeping-your-own-setup-safe)
 - [Safe harbor](#safe-harbor)
 
@@ -81,7 +81,11 @@ Examples of what we especially want to hear about:
 - attacks that need someone who can already change your code, `.env` or `nexalware.toml`
 - denial of service by sending the engine very large amounts of work from your own code
 
-## How AgentOS protects you
+## Security model
+
+AgentOS treats the AI model as untrusted. The model only proposes tool calls; the engine decides what runs, asks a person when the rules say so, and refuses what the owner forbids.
+
+### What protects you
 
 - **Secrets** come only from the environment or `.env`, never from code or `nexalware.toml`, and are never logged.
 - **Programs the engine starts** (commands, MCP servers, drivers) get a minimal environment plus only their own named keys.
@@ -91,6 +95,27 @@ Examples of what we especially want to hear about:
 - **The sign-in return page** listens only on this computer and sends no-store, no-referrer, nosniff and content-security-policy headers.
 - **The engine** listens on a Unix socket by default. Listening on another host needs `NEXALWARE_ENGINE_TOKEN`.
 - **The action log** records each sensitive call before it runs, and an outcome cannot be changed once recorded.
+
+### Prompt injection
+
+Anything an agent reads can carry hidden instructions: a web page, a file, an email, or what an MCP server or tool returns. A model may follow them. This is what such text could try, and what stops it.
+
+| An injection tries to | What stops it |
+|---|---|
+| Run a harmful command or change files | Commands run in the sandbox and change only approved folders. Deleting, installing and changing files outside the project folder ask first. After an agent reads the web, changes in the project folder ask first too. |
+| Send your files to the internet | Commands stay off the internet until allowed. After an agent reads the web, internet access allowed earlier asks again; only an "always" answer still counts. |
+| Read your keys | `.env` and the engine's own files are always off limits. Files that usually hold keys and system folders ask every time and can never be allowed "always". |
+| Work outside your folders | `can_only_use` and `agents_can_only_use` keep agents in the folders you chose, even if someone says yes. |
+| Make your tools pay or send messages | A tool that moves money must ask first. Amounts over `max_amount` or `max_total` are refused before anyone is asked. MCP tools ask first unless you list them in `run_without_asking`. |
+| Trick the person approving | The approval question is built from the exact call and its arguments, never from the model's words. |
+| Hide what happened | The action log records each sensitive call before it runs, with its outcome. |
+
+What AgentOS cannot stop:
+- **A person saying yes to a harmful call.** Read each request before approving it.
+- **Tools you write without `approval=True`.** They run whenever the model chooses them, so give approval to any tool that changes something important.
+- **`ask="nothing"`.** It asks only before opening files that hold keys or changing system folders. Use it only on a computer you can throw away.
+- **Windows commands without a sandbox.** The Windows sandbox does not work yet, so every command asks first there instead.
+- **What the agent says.** Injected text can still change an answer's words; check important answers before acting on them.
 
 ## Keeping your own setup safe
 
