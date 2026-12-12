@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -21,13 +21,13 @@ classifiers = [
 dependencies = [
     "grpcio>=1.86,<2",
     "protobuf>=7.36.2,<8",
-    "googleapis-common-protos>=1.70,<2",
-    "rich>=13.7,<16",
-    "prompt_toolkit>=3.0.43,<4",
+    "googleapis-common-protos>=1.76.0,<2",
+    "rich>=15.0.0,<16",
+    "prompt_toolkit>=3.0.53,<4",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "mypy>=1.15", "ruff>=0.11", "types-protobuf", "grpc-stubs"]
+dev = ["pytest>=9.2.0", "mypy>=2.4.1", "ruff>=0.17.6", "types-protobuf", "grpc-stubs"]
 
 [project.scripts]
 nexalware = "nexalware_agentos._cli:main"
