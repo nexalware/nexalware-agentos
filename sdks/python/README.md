@@ -1,5 +1,7 @@
 # Nexalware AgentOS for Python
 
+**Nexalware AgentOS: the safe way to run AI agents.** Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails.
+
 Nexalware AgentOS is an open-source agent OS. A small engine runs on your own machine or server, and your code talks to it through this SDK. Your keys, prompts and data never pass through Nexalware.
 
 **Website:** [nexalware.com/agentos](https://www.nexalware.com/agentos) · **Documentation:** [docs.nexalware.com](https://docs.nexalware.com/docs/agentos)

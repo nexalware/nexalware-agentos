@@ -1,5 +1,7 @@
 # Security policy
 
+**Nexalware AgentOS: the safe way to run AI agents.** Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails.
+
 AgentOS runs on your own machines. It holds your model keys, runs commands for agents, connects to MCP servers and keeps sign-ins to other services. Security is its first design goal, and we take every report seriously.
 
 ## Contents
@@ -11,6 +13,7 @@ AgentOS runs on your own machines. It holds your model keys, runs commands for a
 - [Scope](#scope)
 - [Security model](#security-model): [what protects you](#what-protects-you) · [prompt injection](#prompt-injection)
 - [Keeping your own setup safe](#keeping-your-own-setup-safe)
+- [How we check our own security](#how-we-check-our-own-security)
 - [Safe harbor](#safe-harbor)
 
 ## Reporting a vulnerability
@@ -126,6 +129,13 @@ What AgentOS cannot stop:
 5. **Only use MCP servers you trust.** A server's tools can do anything its maker built them to do. Leave out the tools you do not need with `never_use_these_tools`.
 6. **Keep AgentOS up to date** and restart the engine after upgrading.
 7. **Use a token** (`NEXALWARE_ENGINE_TOKEN`) whenever the engine listens on TCP.
+
+## How we check our own security
+
+- **OpenSSF Scorecard.** Every week and on every change to `main`, the [OpenSSF Scorecard](https://scorecard.dev) checks this repository's security practices: branch protection, code review, pinned dependencies, token permissions in CI, signed releases and more. The [current score](https://scorecard.dev/viewer/?uri=github.com/nexalware/nexalware-agentos) is public, and the badge is at the top of the README.
+- **CodeQL** scans the code for security problems on every pull request.
+- **Dependabot** opens a pull request when a dependency or GitHub Action has an update, so security fixes reach AgentOS quickly.
+- **PyPI releases** are published from GitHub Actions with trusted publishing, so no long-lived PyPI token exists to leak.
 
 ## Safe harbor
 

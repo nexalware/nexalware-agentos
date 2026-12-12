@@ -4,6 +4,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+- AgentOS now leads with what it is built for: "the safe way to run AI agents. Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails." The README, `SECURITY.md`, the PyPI page and the package's one-line description say this first.
+
+### Added
+- An OpenSSF Scorecard check runs every week and on every change to `main`, and publishes the repository's security score. The README shows it as a badge, and `SECURITY.md` has a new section, "How we check our own security".
+
 ## [0.2.0] - 2026-12-08
 
 The first release without a pre-release tag, so PyPI no longer marks it as a pre-release. AgentOS is still 0.x: names and settings may change between minor versions, and the CHANGELOG lists every change.

@@ -7,8 +7,8 @@
 <h1 align="center">Nexalware AgentOS</h1>
 
 <p align="center">
-  <strong>The open-source operating system for AI agents.</strong><br>
-  Build an agent in a few lines of code. Free, and runs on your machine.
+  <strong>The safe way to run AI agents.</strong><br>
+  Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails.
 </p>
 
 <p align="center">
@@ -17,6 +17,7 @@
   <a href="https://pypi.org/project/nexalware-agentos/"><img src="https://img.shields.io/badge/python-3.11%2B-7dc3f0" alt="Python 3.11 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-93c9bc" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-878c99" alt="Runs on macOS, Linux and Windows">
+  <a href="https://scorecard.dev/viewer/?uri=github.com/nexalware/nexalware-agentos"><img src="https://api.scorecard.dev/projects/github.com/nexalware/nexalware-agentos/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
 <p align="center">
@@ -28,7 +29,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-AgentOS is an open-source operating system for AI agents. A small engine runs on your laptop, server or board, and you build agents with the SDK for your language: programs where an AI model reasons, uses tools, remembers conversations, asks a person before risky actions, and works on your computer and with other services. It works with OpenAI, Anthropic, Groq, any OpenAI-compatible server, and free local models with Ollama, and falls back to another model when a provider fails. Your keys, prompts and data never pass through Nexalware.
+AgentOS is an open-source operating system for AI agents, built so agents are safe to run: risky actions wait for a person to say yes, commands run in a sandbox (macOS and Linux today, Windows is on the roadmap), and a failing provider is replaced by the next one. A small engine runs on your laptop, server or board, and you build agents with the SDK for your language: programs where an AI model reasons, uses tools, remembers conversations, and works on your computer and with other services. It works with OpenAI, Anthropic, Groq, any OpenAI-compatible server, and free local models with Ollama. Your keys, prompts and data never pass through Nexalware.
 
 ## Quick start
 

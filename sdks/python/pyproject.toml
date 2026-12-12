@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "nexalware-agentos"
 version = "0.2.0"
-description = "Nexalware AgentOS is a Python SDK for building any AI agent, from coding assistants to voice assistants to automations for your apps, with any AI model, on your own machine."
+description = "Nexalware AgentOS: the safe way to run AI agents. Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
