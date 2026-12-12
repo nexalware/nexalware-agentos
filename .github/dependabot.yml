@@ -1,18 +1,31 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /engine
+    directories:
+      - /engine
+      - /engine/tools
     schedule:
       interval: weekly
-  - package-ecosystem: gomod
-    directory: /engine/tools
-    schedule:
-      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
   - package-ecosystem: pip
     directory: /sdks/python
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
