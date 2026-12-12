@@ -16,7 +16,7 @@ import (
 )
 
 // driverGoVersion is the go line of generated drivers; it matches the engine's go.mod.
-const driverGoVersion = "1.27.4"
+const driverGoVersion = "1.27.5"
 
 const driverUsage = `usage: nexalware agentos driver <command>
 
