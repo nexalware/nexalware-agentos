@@ -4,6 +4,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Security
+- The engine and the Python wheels are built with Go 1.27.5, which fixes two flaws in the standard library's HTTP code that could make it use too much CPU (GO-2026-7051, GO-2026-7052). `golang.org/x/net` is now 0.65.0, which has the same fixes and the HTML fixes GO-2026-6860 and GO-2026-6866. The engine's developer tools use `golang.org/x/crypto` 0.61.0. `nexalware agentos driver new` writes drivers that need Go 1.27.5 too.
+- Dependabot groups its updates into one pull request per kind each week and waits 7 days before offering a new release, so broken or malicious releases are usually caught first.
+
+### Fixed
+- The release check retries when it cannot reach PyPI, instead of failing on a dropped connection.
+
 ### Changed
 - AgentOS now leads with what it is built for: "the safe way to run AI agents. Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails." The README, `SECURITY.md`, the PyPI page and the package's one-line description say this first.
 

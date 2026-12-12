@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nexalware-agentos"
-version = "0.2.0"
+version = "0.2.1"
 description = "Nexalware AgentOS: the safe way to run AI agents. Agents ask permission before risky actions, run in a sandbox, and switch to another provider when one fails."
 readme = "README.md"
 license = "Apache-2.0"
