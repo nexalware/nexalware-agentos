@@ -37,7 +37,7 @@ jobs:
       - id: check
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
-          status=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/nexalware-agentos/$version/json")
+          status=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 --retry 5 --retry-delay 5 --retry-all-errors "https://pypi.org/pypi/nexalware-agentos/$version/json")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$status" = "404" ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
