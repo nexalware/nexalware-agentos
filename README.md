@@ -22,6 +22,7 @@
 
 <p align="center">
   <a href="https://docs.nexalware.com/docs/agentos/python/getting-started">Getting started</a> ·
+  <a href="https://github.com/nexalware/agentos-connect">See it in action</a> ·
   <a href="https://docs.nexalware.com/docs/agentos/python/use-cases">Use cases</a> ·
   <a href="https://docs.nexalware.com/docs/agentos">Documentation</a> ·
   <a href="SECURITY.md#security-model">Security model</a> ·
@@ -29,7 +30,13 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-AgentOS is an open-source operating system for AI agents, built so agents are safe to run: risky actions wait for a person to say yes, commands run in a sandbox (macOS and Linux today, Windows is on the roadmap), and a failing provider is replaced by the next one. A small engine runs on your laptop, server or board, and you build agents with the SDK for your language: programs where an AI model reasons, uses tools, remembers conversations, and works on your computer and with other services. It works with OpenAI, Anthropic, Groq, any OpenAI-compatible server, and free local models with Ollama. Your keys, prompts and data never pass through Nexalware.
+AgentOS is an open-source operating system for AI agents. It helps you build and run agents securely, with human approval for risky actions, sandboxed execution, and automatic fallback when one AI provider fails.
+
+Run it on your laptop, server, or board. Build agents that can reason, use tools, remember conversations, and interact with your computer and external tools via MCP.
+
+Supports OpenAI, Anthropic, Groq, OpenAI-compatible APIs, and local models through Ollama. Your API keys, prompts, and data stay under your control and never pass through Nexalware.
+
+**See it in action:** [AgentOS Connect](https://github.com/nexalware/agentos-connect) is a chat app built on AgentOS that you can clone and run. People connect their own tools, approve every change, and talk to it by voice.
 
 ## Quick start
 
@@ -75,6 +82,7 @@ The model only proposes tool calls; the engine decides what runs. Risky actions 
 
 | Example | What it shows |
 |---|---|
+| [AgentOS Connect](https://github.com/nexalware/agentos-connect) | A full chat app to clone and try: people connect their own tools (GitHub, Notion, Vercel and 26 more), approve every change, plan bigger tasks, add files and pictures, and talk by voice |
 | [Alisa, a voice assistant](examples/voice-assistant) | Talk or type to her, show her pictures or your screen, and she answers out loud, in about 300 lines of Python |
 | [Alisa, the agent](examples/voice-assistant-agent) | The same Alisa as an agent that searches the web, looks at your screen, sets reminders and remembers you |
 | [Voice GitHub and Slack agent](examples/voice-github-slack-agent) | Wakes when you say "agent", pushes your code to GitHub and tells your Slack community, with approval by voice |
