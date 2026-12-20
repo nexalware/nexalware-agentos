@@ -271,8 +271,8 @@ func TestAProgramStartsInTheRunsFolderEvenInsideTheHomeFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := mcpTool(t, made, "fake__folder").Run(t.Context(), nil)
-	want, _ := filepath.EvalSymlinks(project)
-	if err != nil || !strings.Contains(got, strings.ReplaceAll(want, `\`, `\\`)) {
+	want := filepath.Join(filepath.Base(filepath.Dir(home)), filepath.Base(home), "project")
+	if err != nil || !strings.Contains(strings.ReplaceAll(got, `\\`, `\`), want) {
 		t.Errorf("the program ran in %s, %v; want %s", got, err, want)
 	}
 }

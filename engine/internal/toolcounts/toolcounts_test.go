@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestCountsSurviveARestartWithoutNamingAnyone(t *testing.T) {
 	if strings.Contains(string(data), "person") {
 		t.Fatalf("the file names its users: %s", data)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm()&0o077 != 0 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("others can read the file: %v", info.Mode())
 	}
 	again, _ := counting(t, path, testKey)
