@@ -341,7 +341,7 @@ def test_the_terminal_approver_offers_once_or_for_the_run(
     assert len(questions) == prompts
     assert sorted(seen) == sorted(ran)
     shown = capsys.readouterr().out
-    assert "The agent wants to use weather" in shown and "Lagos" in shown
+    assert 'Your assistant wants to use "Weather"' in shown and "Lagos" in shown
 
 
 def test_the_terminal_approver_says_no_without_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -398,6 +398,14 @@ def test_the_terminal_approver_offers_always_only_in_full(
         monkeypatch.setattr("builtins.input", lambda _, typed=typed: typed)
         ask_in_terminal(request)
         assert said in capsys.readouterr().out
+    reading = dataclasses.replace(request, reads_from="Github")
+    monkeypatch.setattr("builtins.input", lambda _: "r")
+    decision = ask_in_terminal(reading)
+    assert decision.approved and decision.all_reading and not decision.for_run
+    shown = capsys.readouterr().out
+    assert "everything that only reads from Github for the rest of this task" in shown
+    assert "\u2713 Allowed all reading from Github for the rest of this task." in shown
+    assert not ask_in_terminal(request).approved
     monkeypatch.setattr("builtins.input", lambda _: "always")
     closed = ask_in_terminal(dataclasses.replace(request, can_approve_always=False))
     assert not closed.approved
@@ -567,3 +575,50 @@ def test_a_yes_for_the_rest_lasts_the_conversation_when_there_is_one(
     shown = capsys.readouterr().out
     assert "a  yes, and to the same again for the rest of this conversation" in shown
     assert "✓ Allowed for the rest of this conversation." in shown
+
+
+def test_the_terminal_approver_says_what_why_and_the_risk(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    request = ApprovalRequest(
+        id="act_1",
+        run_id="run_1",
+        tool="vercel__request_rollback",
+        arguments={"projectId": "prj_3Fa"},
+        summary='vercel__request_rollback(projectId="prj_3Fa")',
+        effects=("mcp",),
+        amount=None,
+        repeat=False,
+        can_approve_for_run=True,
+        timeout_seconds=300,
+        asks="use request_rollback on the vercel server",
+        why="Your checkout page stopped working, so this puts back\033[2K the version before it.",
+        action="use Vercel: Request rollback",
+        details={"Project id": "prj_3Fa"},
+        warning="This may change or delete something in Vercel.",
+        task="Website",
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    ask_in_terminal(request)
+    shown = capsys.readouterr().out
+    what = shown.index("Your assistant wants to use Vercel: Request rollback.")
+    why = shown.index("Why:  Your checkout page stopped working")
+    call = shown.index("Project id  prj_3Fa")
+    risk = shown.index("! This may change or delete something in Vercel.")
+    task = shown.index("Task: Website")
+    assert what < task < why < call < risk and "\033" not in shown
+
+
+def test_an_approval_from_the_engine_has_the_plain_words(engine: Engine) -> None:
+    asked: list[ApprovalRequest] = []
+
+    def no(request: ApprovalRequest) -> bool:
+        asked.append(request)
+        return False
+
+    seen: list[str] = []
+    call = calls(("weather", {"city": "Lagos", "why": "You asked how hot it is."}))
+    Agent(MODEL, tools=[_weather_tool(seen)], approver=no, engine=engine).run(call)
+    assert asked[0].why == "You asked how hot it is."
+    assert asked[0].action == 'use "Weather"' and asked[0].details == {"City": "Lagos"}
+    assert asked[0].arguments == {"city": "Lagos"}

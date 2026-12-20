@@ -4,6 +4,47 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+Agents now work with many services and long requests: they find the right tools among hundreds, plan requests with several tasks, and explain in plain words what they want to do before you say yes. This release also has the fixes prepared for 0.2.2, which was never published.
+
+### Changed
+- **`MCP(...)`: each user now has their own account by default.** `each_user_has_own_account` is `True`, so a key in your `.env` is never used for someone else by accident. If everyone should share one account or one key, set `each_user_has_own_account=False`, also in `MCP.load(...)`. Otherwise say who the agent works for, e.g. `labels=Labels(user="ada")`. On the command line, `nexalware agentos mcp` acts for the user `me`; `--shared` is the one account for everyone.
+- **Agents find tools when they need them.** Instead of sending every tool at every step, the engine picks the ones that fit the message, and the model searches for others with `find_tools`. Servers with hundreds of tools now work with every model, and requests are smaller and cheaper. `Agent(find_tools="never")` sends every tool, as before.
+- **Very expensive models are never chosen by themselves.** They have their own level, `premium`, and are used only when your code names them. `[models] most_per_million_output_tokens` (25 US dollars by default) sets the limit for the models the engine may choose.
+- Approvals are in plain words: what the assistant wants to do, why, the details and a warning when there is one. Apps get them as `action`, `why`, `details`, `warning` and `task` on `ApprovalRequest`.
+- Error messages are written for the person using your app: what happened and what to do next. The technical details are in the new `NexalwareError.for_developer` and in the log.
+- **Long conversations cost less.** With `memory=True`, when a conversation grows past about 20,000 tokens, old tool results such as web pages are sent to the model short. The engine does it only when it pays: after a break, or when it removes much more than the provider must read again at full price. What people and the agent wrote, and everything since the person's third-latest message, is still sent in full. Nothing is deleted: the model opens an old result again with `read_old_result` when it needs it, without calling the service again. `Agent(shorten_old_results=False)` sends everything every time.
+- Only agents with tools that use your computer are told about it (system, folders, programs). Others are told only the date, and no agent is told the minute any more, because text that changes every minute made providers charge the whole conversation at full price again. Give an agent `toolbox.clock` if it needs the time.
+- An agent that reaches a limit keeps what it did in its last step, so "continue" carries on from there.
+
+### Added
+- **Plans.** For a request with several tasks, the agent makes a plan. The engine keeps the order, runs tasks that do not wait for each other at the same time, and pauses to ask when a task fails or you say no. Events of kind `plan` carry the tasks, so apps can show a checklist. With `memory=True` an unfinished plan survives a restart.
+- The strongest model you have a key for takes over when a request has several tasks. Simple messages stay on the everyday model.
+- OpenAI's GPT-6 models, through OpenAI's Responses API, with their prices.
+- `Agent(can_be_connected={"notion": "pages and notes"})` tells the agent which services a person could connect. When a task needs one, your app gets a `service_can_be_connected` event to show a button.
+- `about=` and `always_show_these_tools=` for `MCP` and `Driver`.
+- An approval can allow all reading from one service for the rest of the conversation (`ApprovalRequest.reads_from`, `Approval.all_reading`). Tools that change something, spend money or write to people still ask.
+- Sign-ins are asked for only when a task needs that service, so one expired sign-in no longer stops other work.
+- Each version now has a GitHub release with its wheels and a signed record of how they were built.
+
+### Fixed
+- When a provider's account has no credit left, the next provider takes over. Before, the run stopped, because providers answer this as a bad request. The log says which account to top up.
+- Speech that holds only clicks and no words is not passed on. Groq's Orpheus voices sometimes returned such sound. The next voice you listed speaks instead, the model is skipped for 10 minutes, and the log says why.
+- Long text is never cut in the middle of a letter such as `ọ`, `é` or `字`. Before, a long tool result, approval or search title cut at the wrong place held broken text.
+- Finding files with a pattern that has a folder, such as `notes/ọjọ́*.txt`, now works with letters outside English.
+- Splitting a very long result that holds broken characters no longer risks running forever.
+- A conversation keeps one voice from Python when text to speech is used sentence by sentence, and streamed WAV audio has the right length in its header.
+- The engine registers itself once with each MCP sign-in service and every later sign-in, for any user and after restarts, uses that app. Before, it registered again for every sign-in, so an app with a thousand users made a thousand registrations at services like Notion, which may limit or clean them up. The app is kept encrypted in `.nexalware/sign-in-apps/`, like sign-ins, and registered again only when the service no longer knows it.
+- Several AgentOS projects on one computer can each take sign-ins. When another program, such as a second engine, has port 47619, the sign-in return page moves to the next free port up to 47628. Apps you registered yourself (`sign_in_app_id`) keep the exact address they were registered with.
+- `MCP.check()` and `nexalware agentos mcp check` now say when nobody can sign in to a server yet: its sign-in service does not let apps register themselves and no `sign_in_app_id` is set (as with GitHub, Asana, HubSpot and Box), or the app's keys are missing from `.env`. Before, they said everything was fine until someone tried. `MCP.tools()` raises that problem instead of asking for a sign-in.
+- Signing in to an MCP server no longer prints a gRPC line like `I1215 … fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers` when the browser opens. It was harmless but looked like a crash. The Python SDK now sets `GRPC_VERBOSITY` to `ERROR` when it is imported, so real gRPC errors are still shown, and a `GRPC_VERBOSITY` you set yourself is kept. Found while testing sign-in against Notion's real MCP server, which worked.
+- A key you fill in `.env` while the engine is running now takes effect without a restart, as `.env` changes are meant to. Before, when the engine was started by the `nexalware` command (or the Python SDK, which uses it), every `.env` line, including empty ones like `GROQ_API_KEY=`, reached the engine as if you had set it in your terminal. Terminal variables win over `.env`, so the engine kept the empty value and answered `no configured model` until it was restarted. Now the engine gets only the variables really set in your terminal and reads `.env` itself.
+
+### Security
+- Random-input (fuzz) tests run on every change for the parts of the engine that read text from outside: web pages, sign-in headers, addresses, `.env` files, tool results and commands. They found the three text problems above.
+- Every GitHub Action the project uses is pinned to an exact commit, so a changed tag cannot alter a release.
+
 ## [0.2.1] - 2026-12-12
 
 ### Security

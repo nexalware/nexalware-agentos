@@ -163,6 +163,9 @@ func (p *OpenAI) payload(req Request) map[string]any {
 		}
 		payload["tools"] = tools
 	}
+	if req.Thinking != "" {
+		payload["reasoning_effort"] = string(req.Thinking)
+	}
 	if req.MaxTokens != nil {
 		payload[p.maxTokensField] = *req.MaxTokens
 	}

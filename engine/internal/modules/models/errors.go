@@ -36,13 +36,20 @@ type Error struct {
 	TripsCircuit bool
 	RetryAfter   time.Duration
 	NotOffered   bool
+	SkipModelFor time.Duration
+	PlanLimit    bool
+	PlanAllowed  int
+	PlanAsked    int
+	ReadsAtMost  int64
+	NeedsTokens  int64
+	ForDeveloper string
 	Detail       string
 	Err          error
 }
 
-// Error returns the client-safe message, prefixed with the provider if any.
+// Error returns the client-safe message, prefixed with the provider unless it is written for the person.
 func (e *Error) Error() string {
-	if e.Provider == "" {
+	if e.Provider == "" || e.ForDeveloper != "" {
 		return e.Message
 	}
 	return fmt.Sprintf("%s: %s", e.Provider, e.Message)

@@ -1,9 +1,11 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sync/atomic"
 
 	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
@@ -11,12 +13,14 @@ import (
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/memory"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/toolcounts"
 )
 
 const (
 	moduleName     = "agents"
 	defaultMaxRuns = 256
 	maxMaxRuns     = 10_000
+	countsFile     = "tool-counts.json"
 )
 
 // Settings is the [agents] section of nexalware.toml.
@@ -25,9 +29,11 @@ const (
 //
 //	MaxRuns: How many agents may be open at once; more are refused as busy, never slowed down.
 //	CrewAgents: The most crew agents any agent may run at once; 0 turns crew agents off; unset leaves it to each agent.
+//	KeepReady: Send each service's most-used tools from the start; true unless turned off.
 type Settings struct {
-	MaxRuns    int  `toml:"most_agents_at_once"`
-	CrewAgents *int `toml:"crew_agents"`
+	MaxRuns    int   `toml:"most_agents_at_once"`
+	CrewAgents *int  `toml:"crew_agents"`
+	KeepReady  *bool `toml:"keep_most_used_tools_ready"`
 }
 
 // Module is the agents feature of the engine; it uses the models module for every model call and the
@@ -41,6 +47,8 @@ type Module struct {
 	crewAgents atomic.Int64
 	running    atomic.Int64
 	log        atomic.Pointer[slog.Logger]
+	counts     atomic.Pointer[toolcounts.Counts]
+	countsKey  []byte
 }
 
 // NewModule creates the agents module on top of a models module, with optional memory, action log and
@@ -96,7 +104,28 @@ func (m *Module) Reload(env kernel.Env) error {
 	if env.Log != nil {
 		m.log.Store(env.Log)
 	}
+	m.countTools(s == nil || s.KeepReady == nil || *s.KeepReady)
 	return nil
+}
+
+// countTools starts or stops counting the most-used tools, and starts again when the secrets key changed.
+func (m *Module) countTools(on bool) {
+	var path string
+	var key []byte
+	if m.toolbox != nil {
+		path, key = filepath.Join(m.toolbox.EngineFolder(), countsFile), m.toolbox.KeyFor("most-used tools")
+	}
+	old := m.counts.Load()
+	if on && old != nil && bytes.Equal(key, m.countsKey) {
+		return
+	}
+	old.Close()
+	m.countsKey = key
+	if !on {
+		m.counts.Store(nil)
+		return
+	}
+	m.counts.Store(toolcounts.New(path, key, m.log.Load))
 }
 
 // Register serves RunAgent.
@@ -109,8 +138,9 @@ func (m *Module) Health() kernel.Health {
 	return kernel.Health{State: kernel.Ready}
 }
 
-// Stop has nothing to release; open runs end with their streams.
+// Stop saves the most-used tools; open runs end with their streams.
 func (m *Module) Stop(context.Context) error {
+	m.counts.Load().Close()
 	return nil
 }
 

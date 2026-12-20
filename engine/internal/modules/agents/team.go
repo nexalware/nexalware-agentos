@@ -18,6 +18,7 @@ func (r *run) child(sp spec) *run {
 	sp.timeout, sp.approvalTimeout = r.spec.timeout, r.spec.approvalTimeout
 	return &run{
 		id:         id,
+		label:      r.label,
 		parentID:   r.id,
 		quiet:      true,
 		started:    true,

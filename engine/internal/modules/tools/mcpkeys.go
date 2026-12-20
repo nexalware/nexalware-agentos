@@ -32,6 +32,8 @@ const (
 //	SignInAppID, SignInAppSecret: Names in .env of an app registered with the server's sign-in service.
 //	SignInPermissions: What signing in asks the person to allow (OAuth scopes); empty asks for what
 //	  the server says it needs.
+//	About: What it is for; empty uses its own description.
+//	AlwaysShowTheseTools: Sent from the start.
 type MCPServer struct {
 	Name                  string
 	StartCommand          []string
@@ -47,6 +49,8 @@ type MCPServer struct {
 	SignInAppID           string
 	SignInAppSecret       string
 	SignInPermissions     []string
+	About                 string
+	AlwaysShowTheseTools  []string
 }
 
 // envName matches the name of a variable in .env.
@@ -89,7 +93,7 @@ func (m MCPServer) check() error {
 	if m.URL == "" && len(m.SignInPermissions) > 0 {
 		return errors.New("sign_in_permissions are for servers on the internet that you sign in to")
 	}
-	for _, list := range [][]string{m.UseOnlyTheseTools, m.NeverUseTheseTools, m.RunWithoutAsking} {
+	for _, list := range [][]string{m.UseOnlyTheseTools, m.NeverUseTheseTools, m.RunWithoutAsking, m.AlwaysShowTheseTools} {
 		for i, name := range list {
 			if strings.TrimSpace(name) == "" || slices.Contains(list[:i], name) {
 				return fmt.Errorf("tool names must not be empty or repeated: %q", name)
@@ -102,6 +106,16 @@ func (m MCPServer) check() error {
 		}
 	}
 	return nil
+}
+
+// ReadsKeys reports whether the server's settings name keys kept in .env.
+func (m MCPServer) ReadsKeys() bool {
+	for _, value := range m.Headers {
+		if placeholder.MatchString(value) {
+			return true
+		}
+	}
+	return len(m.Secrets) > 0
 }
 
 // offers reports whether the agent gets the server's tool, after use_only_these_tools and
@@ -138,8 +152,14 @@ func (k keys) lookup(server, name string) (string, error) {
 		if k.user != "" {
 			who = "user " + k.user
 		}
-		return "", fmt.Errorf("the %q server needs %s for %s, and each user has their own account there. Pass it for "+
-			"this run with user_secrets={%q: ...}, or let them sign in", server, name, who, name)
+		details := fmt.Sprintf("%s uses each person's own account, but no %s was found for %s.\n\n"+
+			"  - If each person has their own: pass it for this run with user_secrets={%q: ...}", server, name, who, name)
+		if k.getenv != nil && k.getenv(name) != "" {
+			details += fmt.Sprintf("\n  - If the %s in .env should be shared by everyone: set each_user_has_own_account=False", name)
+		} else {
+			details += fmt.Sprintf("\n  - If everyone should share one: add %s to .env and set each_user_has_own_account=False", name)
+		}
+		return "", accountProblem(server, details)
 	}
 	value := ""
 	if k.getenv != nil {
@@ -155,6 +175,12 @@ func (k keys) lookup(server, name string) (string, error) {
 		return "", fmt.Errorf("%s in .env has a line break in it; keys must be on one line", name)
 	}
 	return value, nil
+}
+
+// accountProblem is a server this person cannot use because the app did not say which account is theirs.
+func accountProblem(server, details string) error {
+	return &SetupProblem{Details: details, ForPerson: fmt.Sprintf("I can't use %s for you yet, because this app has not set up your "+
+		"account for it. Nothing was done. Please tell the person who made this app.", server)}
 }
 
 // env returns a program's secrets as variables.

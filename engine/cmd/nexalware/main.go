@@ -66,12 +66,18 @@ func main() {
 	}
 }
 
+// loadDotenv remembers the terminal's variables, then fills in unset ones from .env.
+func loadDotenv() {
+	terminalEnv = os.Environ()
+	_ = dotenv.Load(".env")
+}
+
 // agentos runs one nexalware agentos command.
 func agentos(args []string) {
 	if len(args) == 0 {
 		fail(usageText)
 	}
-	_ = dotenv.Load(".env")
+	loadDotenv()
 	var err error
 	switch args[0] {
 	case "init":

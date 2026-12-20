@@ -101,9 +101,11 @@ func covers(named, resource string) bool {
 //
 //	ID: Its client id.
 //	Secret: Its client secret; empty for apps that have none.
+//	SecretExpires: When the service stops accepting Secret; zero when it does not say.
 type App struct {
-	ID     string `json:"id"`
-	Secret string `json:"secret,omitempty"`
+	ID            string    `json:"id"`
+	Secret        string    `json:"secret,omitempty"`
+	SecretExpires time.Time `json:"secret_expires,omitzero"`
 }
 
 // Token is a sign-in's tokens.
@@ -332,8 +334,9 @@ func Register(ctx context.Context, hc *http.Client, md Metadata, redirect string
 	req.Header.Set("Content-Type", jsonType)
 	req.Header.Set("Accept", jsonType)
 	var out struct {
-		ClientID     string `json:"client_id"`
-		ClientSecret string `json:"client_secret"`
+		ClientID       string `json:"client_id"`
+		ClientSecret   string `json:"client_secret"`
+		SecretExpireAt int64  `json:"client_secret_expires_at"`
 	}
 	if err := do(hc, req, &out); err != nil {
 		return App{}, fmt.Errorf("registering with the sign-in service failed: %w", err)
@@ -341,7 +344,11 @@ func Register(ctx context.Context, hc *http.Client, md Metadata, redirect string
 	if out.ClientID == "" {
 		return App{}, errors.New("the sign-in service registered the engine but gave no client id")
 	}
-	return App{ID: out.ClientID, Secret: out.ClientSecret}, nil
+	app := App{ID: out.ClientID, Secret: out.ClientSecret}
+	if out.ClientSecret != "" && out.SecretExpireAt > 0 {
+		app.SecretExpires = time.Unix(out.SecretExpireAt, 0)
+	}
+	return app, nil
 }
 
 // PKCE makes a new verifier and its S256 challenge.
@@ -392,6 +399,13 @@ func Renew(ctx context.Context, hc *http.Client, f Found, app App, refresh strin
 		t.Refresh = refresh
 	}
 	return t, err
+}
+
+// AppForgotten reports whether a service's answer means it no longer knows the app, so the engine
+// should register again.
+func AppForgotten(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (e.Code == "invalid_client" || e.Code == "unauthorized_client")
 }
 
 // token asks the token endpoint for tokens.

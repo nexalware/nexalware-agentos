@@ -58,6 +58,8 @@ def test_driver_settings_are_checked_in_plain_words(engine: Engine) -> None:
         Driver("weather", ask_before_using="forecast")
     with pytest.raises(ToolDefinitionError, match="both"):
         Driver("weather", use_only_these_tools=["a"], never_use_these_tools=["a"])
+    with pytest.raises(ToolDefinitionError, match="always_show_these_tools and never"):
+        Driver("weather", always_show_these_tools=["a"], never_use_these_tools=["a"])
     with pytest.raises(ToolDefinitionError, match="named 'weather'"):
         Agent(MODEL, tools=[Driver("weather"), Driver("weather")], engine=engine)
 

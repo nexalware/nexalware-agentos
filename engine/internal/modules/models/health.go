@@ -12,6 +12,7 @@ const (
 	SkipRateLimited = "rate_limited"
 	SkipNotReady    = "not_ready"
 	SkipNotOffered  = "not_offered"
+	SkipFaulty      = "faulty"
 )
 
 const notOfferedMessage = "provider does not offer this model; run `nexalware agentos models check` to update nexalware.toml"
@@ -31,6 +32,7 @@ type Health struct {
 	circuits  map[string]*circuit
 	paused    map[string]time.Time
 	missing   map[string]time.Time
+	faulty    map[string]time.Time
 	held      map[string]bool
 	down      map[string]bool
 }
@@ -55,6 +57,7 @@ func NewHealth(threshold int, openFor time.Duration, now func() time.Time, log *
 		circuits:  map[string]*circuit{},
 		paused:    map[string]time.Time{},
 		missing:   map[string]time.Time{},
+		faulty:    map[string]time.Time{},
 		held:      map[string]bool{},
 		down:      map[string]bool{},
 	}
@@ -73,6 +76,12 @@ func (h *Health) SkipReason(provider, model string) string {
 			return SkipNotOffered
 		}
 		delete(h.missing, model)
+	}
+	if until, ok := h.faulty[model]; ok {
+		if now.Before(until) {
+			return SkipFaulty
+		}
+		delete(h.faulty, model)
 	}
 	if until, ok := h.paused[model]; ok {
 		if now.Before(until) {
@@ -100,6 +109,9 @@ func (h *Health) Wait(provider, model string) time.Duration {
 	defer h.mu.Unlock()
 	now := h.now()
 	if until, ok := h.missing[model]; ok && now.Before(until) {
+		return until.Sub(now)
+	}
+	if until, ok := h.faulty[model]; ok && now.Before(until) {
 		return until.Sub(now)
 	}
 	if until, ok := h.paused[model]; ok && now.Before(until) {
@@ -136,6 +148,13 @@ func (h *Health) RecordFailure(provider, model string, err *Error) {
 		dropExpired(h.missing, now)
 		if _, ok := h.missing[model]; ok || len(h.missing) < maxPausedModels {
 			h.missing[model] = now.Add(notOfferedFor)
+		}
+		return
+	}
+	if err.SkipModelFor > 0 {
+		dropExpired(h.faulty, now)
+		if _, ok := h.faulty[model]; ok || len(h.faulty) < maxPausedModels {
+			h.faulty[model] = now.Add(err.SkipModelFor)
 		}
 		return
 	}

@@ -133,9 +133,11 @@ What AgentOS cannot stop:
 ## How we check our own security
 
 - **OpenSSF Scorecard.** Every week and on every change to `main`, the [OpenSSF Scorecard](https://scorecard.dev) checks this repository's security practices: branch protection, code review, pinned dependencies, token permissions in CI, signed releases and more. The [current score](https://scorecard.dev/viewer/?uri=github.com/nexalware/nexalware-agentos) is public, and the badge is at the top of the README.
+- **Random-input (fuzz) tests** run on every change for the parts of the engine that read text from outside, such as web pages, sign-in headers and commands. Run them yourself with `make -C engine fuzz`.
 - **CodeQL** scans the code for security problems on every pull request.
 - **Dependabot** opens a pull request when a dependency or GitHub Action has an update, so security fixes reach AgentOS quickly.
-- **PyPI releases** are published from GitHub Actions with trusted publishing, so no long-lived PyPI token exists to leak.
+- **PyPI releases** are published from GitHub Actions with trusted publishing, so no long-lived PyPI token exists to leak. Each GitHub release has the same wheels with a signed record of how they were built; check one with `gh attestation verify <wheel> --repo nexalware/nexalware-agentos`.
+- **GitHub Actions** are pinned to exact commits, so a changed tag cannot alter a release.
 
 ## Safe harbor
 

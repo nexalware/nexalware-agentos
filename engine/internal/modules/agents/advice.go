@@ -57,7 +57,7 @@ func has(model string, router *models.Router, feature string) bool {
 	prefix, rest, _ := strings.Cut(model, "/")
 	if prefix == models.AliasProvider {
 		for _, m := range catalog.Chat {
-			if (model == models.AgentAlias || m.Tier == models.Tier(rest)) && router.Usable(m) && m.Has(feature) {
+			if (model == models.AgentAlias || m.Tier == models.Tier(rest)) && router.Pickable(m) && m.Has(feature) {
 				return true
 			}
 		}

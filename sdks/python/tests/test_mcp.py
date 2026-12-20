@@ -14,6 +14,7 @@ from nexalware_agentos import (
     Agent,
     ApprovalRequest,
     Engine,
+    Labels,
     McpProblem,
     McpToolFailed,
     NexalwareError,
@@ -61,7 +62,12 @@ def test_check_explains_problems_with_steps(engine: Engine) -> None:
 
 
 def test_call_runs_a_tool_from_code(engine: Engine) -> None:
-    server = notes(engine, never_use_these_tools=["delete"], secrets={"TOKEN": "FAKE_KEY"})
+    server = notes(
+        engine,
+        never_use_these_tools=["delete"],
+        secrets={"TOKEN": "FAKE_KEY"},
+        each_user_has_own_account=False,
+    )
     found = server.call("search", q="rice")
     assert (found.text, found.data) == ("found rice", {"hits": 1})
     assert server.call("token").text == "test"
@@ -73,7 +79,7 @@ def test_call_runs_a_tool_from_code(engine: Engine) -> None:
 
 
 def test_each_user_brings_their_own_keys(engine: Engine) -> None:
-    server = notes(engine, secrets={"TOKEN": "GITHUB_TOKEN"}, each_user_has_own_account=True)
+    server = notes(engine, secrets={"TOKEN": "GITHUB_TOKEN"})
     ada = server.for_user("ada", {"GITHUB_TOKEN": "ada-token"})
     assert ada.call("token").text == "ada-token"
     (problem,) = server.check()
@@ -94,7 +100,6 @@ def test_an_agent_uses_the_server_in_its_starting_folder(engine: Engine, tmp_pat
         engine,
         run_without_asking=["search", "where", "token"],
         secrets={"TOKEN": "TEAM_TOKEN"},
-        each_user_has_own_account=True,
     )
     agent = Agent(MODEL, tools=[server], start_in_folder=folder, approver=person, engine=engine)
     reply = agent.run(
@@ -170,6 +175,9 @@ def test_load_reads_mcp_json_without_using_typed_keys(tmp_path: Path) -> None:
         )
     )
     github, remote = MCP.load(file)
+    assert github.each_user_has_own_account and remote.each_user_has_own_account
+    shared = MCP.load(file, each_user_has_own_account=False)
+    assert [server.each_user_has_own_account for server in shared] == [False, False]
     assert github.start_command == ("npx", "-y", "@modelcontextprotocol/server-github")
     assert github.secrets == {"GITHUB_PERSONAL_ACCESS_TOKEN": "GITHUB_PERSONAL_ACCESS_TOKEN"}
     assert remote.headers == {
@@ -201,7 +209,10 @@ def click(request: SignInRequest) -> None:
 
 
 def test_an_agent_asks_the_person_to_sign_in_once(engine: Engine, hub: str) -> None:
-    server = MCP("hub", url=hub, run_without_asking=["whoami"], engine=engine)
+    hub_server = MCP("hub", url=hub, run_without_asking=["whoami"], engine=engine)
+    (problem,) = hub_server.check()
+    assert 'hub.for_user("me")' in problem and "each_user_has_own_account=False" in problem
+    server = hub_server.for_user("me")
     assert server.check() == []
     with pytest.raises(McpProblem, match="sign in"):
         server.tools()
@@ -211,14 +222,15 @@ def test_an_agent_asks_the_person_to_sign_in_once(engine: Engine, hub: str) -> N
         asked.append(request)
         click(request)
 
-    agent = Agent(MODEL, tools=[server], ask_to_sign_in=person, engine=engine)
-    reply = agent.run(calls(("hub__whoami", {})))
+    agent = Agent(MODEL, tools=[hub_server], ask_to_sign_in=person, engine=engine)
+    reply = agent.run(calls(("hub__whoami", {})), labels=Labels(user="me"))
     assert "signed in as ada" in reply.text
     assert [(a.server, a.site) for a in asked] == [("hub", hub.split("/")[2])]
+    assert asked[0].message.startswith("To do this I need you to sign in to Hub.")
     assert server.call("whoami").text == "signed in as ada"
     assert server.sign_in(ask_to_sign_in=person) is False
     (kept,) = [s for s in sign_ins(engine) if s.url == hub]
-    assert (kept.server, kept.user) == ("hub", "")
+    assert (kept.server, kept.user) == ("hub", "me")
     assert server.sign_out() == 1
     assert server.sign_in(ask_to_sign_in=person) is True
     assert len(asked) == 2

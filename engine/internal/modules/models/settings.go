@@ -26,6 +26,7 @@ type Settings struct {
 	Voices                map[string]NamedVoice       `toml:"voices"`
 	Chat                  []ChatModel                 `toml:"chat"`
 	Unavailable           []Unavailable               `toml:"unavailable"`
+	MostOutput            *float64                    `toml:"most_per_million_output_tokens"`
 }
 
 // Unavailable is a model the owner's engine must not use, e.g. one its provider stopped offering.
@@ -67,6 +68,7 @@ type Resolved struct {
 	Voices           map[string][]VoiceChoice
 	Chat             []ChatModel
 	Unavailable      []Unavailable
+	MostOutput       float64
 }
 
 // kind describes a provider type the engine has an adapter for.
@@ -112,6 +114,13 @@ func (s *Settings) Resolve(getenv func(string) string) (Resolved, error) {
 		OllamaAutoPull:   s.OllamaAutoPull,
 		Chat:             s.Chat,
 		Unavailable:      s.Unavailable,
+		MostOutput:       defaultMostOutput,
+	}
+	if s.MostOutput != nil {
+		r.MostOutput = *s.MostOutput
+	}
+	if r.MostOutput < 0 {
+		return Resolved{}, errors.New("models.most_per_million_output_tokens must be zero or more, in US dollars")
 	}
 	if r.AttemptTimeout > r.Timeout {
 		return Resolved{}, errors.New("models.attempt_timeout_seconds must not exceed timeout_seconds")

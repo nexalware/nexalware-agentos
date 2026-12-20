@@ -61,6 +61,7 @@ func TestToolDriversGiveAgentsToolsThatFollowTheRules(t *testing.T) {
 	log := withActions(t, h)
 	withToolDriver(t, h, tools.Settings{})
 	agent := agentSpec("worker")
+	agent.FindTools = agentosv1.FindTools_FIND_TOOLS_NEVER
 	agent.Tools = append(agent.Tools, weatherTools(&agentosv1.DriverTools{NeverUseTheseTools: []string{"hidden"}}))
 
 	out, asked, executed := driveApproving(start(t, t.Context(), h, agent, "Warn the team about Lagos"), approveAs("ada"), receipt)

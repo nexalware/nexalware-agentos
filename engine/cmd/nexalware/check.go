@@ -28,7 +28,7 @@ const (
 	defaultContext = 32_768
 )
 
-// levels are the quality levels, best first, in plain words for the screen.
+// levels are the quality levels, best first and the never-chosen one last, in plain words for the screen.
 var levels = []struct {
 	tier models.Tier
 	name string
@@ -37,6 +37,7 @@ var levels = []struct {
 	{models.TierFrontier, "Best quality", "for the hardest tasks"},
 	{models.TierStandard, "Everyday", "for most tasks"},
 	{models.TierSmall, "Fast and cheap", "for simple tasks"},
+	{models.TierPremium, "Very expensive", "only when your code names it"},
 }
 
 // providerNames are how providers are named on screen.
@@ -117,6 +118,11 @@ func runCheck(ui *termui.UI, config string, yes, noTest bool) error {
 	ui.Gap()
 
 	showReady(ui, catalog, offeredNames)
+	advice := models.PlanningAdvice(catalog, resolved.MostOutput, func(m models.ChatModel) bool { return offeredNames[m.Model] })
+	if advice != "" && len(reached) > 0 {
+		ui.Line(advice)
+		ui.Gap()
+	}
 	gone := findRemoved(ui, catalog, offers, offeredNames, reached, resolved.Unavailable)
 	candidates := findNew(offers, catalog, resolved.Unavailable)
 
@@ -222,7 +228,7 @@ func showReady(ui *termui.UI, catalog *models.Catalog, offered map[string]bool) 
 	var lines []string
 	for _, l := range levels {
 		for _, m := range catalog.Chat {
-			if m.Tier == l.tier && offered[m.Model] {
+			if m.Tier == l.tier && l.tier != models.TierPremium && offered[m.Model] {
 				lines = append(lines, fmt.Sprintf("%-16s %s", l.name, m.Model))
 				break
 			}
@@ -543,6 +549,8 @@ func renderModels(add []models.ChatModel, gone []models.Unavailable, now time.Ti
 		}
 		if m.Price != nil {
 			b.WriteString("price = { input = 0, output = 0 }   # runs on this computer\n")
+		} else {
+			b.WriteString("# price = { input = 0.00, output = 0.00 }   # fill in from the provider's price page, in USD per million tokens; agents with max_cost_usd skip it until then\n")
 		}
 	}
 	for _, g := range gone {

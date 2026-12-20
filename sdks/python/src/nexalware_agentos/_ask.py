@@ -8,6 +8,7 @@ import pydoc
 import re
 import shutil
 import sys
+import textwrap
 import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -379,6 +380,13 @@ def parts_of(tool: str, arguments: dict[str, Any]) -> list[Part]:
     return [_part(k, v) for k, v in arguments.items()]
 
 
+def _readable(name: str) -> str:
+    """Turn an argument's name into words, e.g. ``projectId`` into ``Project id``."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", re.sub(r"[_.-]+", " ", name)).split()
+    text = " ".join(word if word.isupper() else word.lower() for word in words)
+    return text[:1].upper() + text[1:] or name
+
+
 def _render(parts: list[Part], style: Style, full: bool) -> tuple[list[str], bool]:
     """Print parts: each block up to ``BLOCK_LINES``, all up to ``PREVIEW_LINES``, unless full."""
     if not parts:
@@ -435,6 +443,10 @@ def question(
     choices: Sequence[tuple[str, str]],
     style: Style,
     full: bool = False,
+    why: str = "",
+    warning: str = "",
+    task: str = "",
+    readable: bool = False,
 ) -> tuple[str, bool]:
     """Build the whole approval question.
 
@@ -448,6 +460,10 @@ def question(
         choices: Answer keys and what each means.
         style: Colour codes to use.
         full: Show every line instead of the first ``PREVIEW_LINES``.
+        why: The model's own reason; empty when it gave none.
+        warning: The engine's warning; empty for nothing.
+        task: The plan's task it belongs to; empty for the agent itself.
+        readable: Show argument names as words, unless ``full``.
 
     Returns:
         The text to print, and whether some lines were left out.
@@ -457,7 +473,11 @@ def question(
     colour = "1;31" if risky else "1;33"
     rule = style.paint(colour, "─" * width)
     title = style.paint(colour, ("CAREFUL: " if risky else "") + title)
-    body, cut = _render(parts_of(tool, arguments), style, full)
+    parts = parts_of(tool, arguments)
+    if readable and not full:
+        for part in parts:
+            part.label = _readable(part.label)
+    body, cut = _render(parts, style, full)
     command = arguments.get("command")
     if isinstance(command, str) and command:
         wants = _short_command_in(wants, command)
@@ -466,10 +486,24 @@ def question(
         rule,
         f"{title}  {style.dim('·')}  {safe_text(tool)}",
         rule,
-        f"The agent wants to {style.bold(safe_text(wants))}.",
+        f"Your assistant wants to {style.bold(safe_text(wants))}.",
         "",
-        *body,
     ]
+    if task:
+        lines += [f"{style.bold('Task:')} {first_line(task, width - 6)[0]}", ""]
+    if why:
+        rows = textwrap.wrap(safe_text(why), max(width - 6, 20))
+        lines += [f"{style.bold('Why:')}  {rows[0]}", *(f"      {row}" for row in rows[1:]), ""]
+    lines += body
+    if warning:
+        rows = textwrap.wrap(safe_text(warning), max(width - 3, 20))
+        lines += [
+            "",
+            *(
+                style.paint("1;33", f"{'! ' if n == 0 else '  '}{row}")
+                for n, row in enumerate(rows)
+            ),
+        ]
     if amount is not None:
         lines += ["", f"  {style.bold('Amount')}  {amount:g}"]
     if repeat:

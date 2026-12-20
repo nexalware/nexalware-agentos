@@ -18,6 +18,8 @@ import (
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
+	"github.com/nexalware/nexalware-agentos/engine/internal/toolsearch"
 )
 
 // Defaults and bounds of a run, from ADR 0004.
@@ -58,6 +60,14 @@ var toolTimeout = 30 * time.Second
 // Fields:
 //
 //	maxCost: 0 means no cost limit.
+//	findTools: Tools are found when needed.
+//	search: Search over held-back tools.
+//	signInLater: Servers that need a sign-in, asked for when the model needs them.
+//	lists: Each service's tool list by its fingerprint, for the most-used tools.
+//	connectable: Services the person could connect.
+//	offers: Search over held-back tools and connectable services.
+//	shortenOld: Old tool results of long conversations are sent short.
+//	onComputer: It has a built-in tool that uses this computer.
 type spec struct {
 	name            string
 	model           string
@@ -70,6 +80,25 @@ type spec struct {
 	crewAgents      int
 	tools           map[string]tool
 	defs            []models.ToolDef
+	findTools       bool
+	search          *toolsearch.Index
+	signInLater     []laterService
+	lists           map[string]string
+	connectable     []connectable
+	offers          *toolsearch.Index
+	shortenOld      bool
+	onComputer      bool
+}
+
+// laterService is an MCP server that needs a sign-in, kept until the model needs it.
+type laterService struct {
+	name     string
+	about    string
+	server   tools.MCPServer
+	need     *tools.SignInNeeded
+	approval bool
+	box      *tools.Module
+	policy   tools.Policy
 }
 
 // tool is one validated function tool.
@@ -82,6 +111,10 @@ type spec struct {
 //	agent: For an agent used as a tool, its spec; nil for a function tool.
 //	amount: The argument holding the amount; "" when the tool has none.
 //	maxAmount, maxTotal: Limits per call and per run; nil means none.
+//	server: Its MCP server or driver; empty for others.
+//	original, summary: Its own name and description there.
+//	alwaysShow: Sent from the start.
+//	title, risk: Its readable name there, and what its server says it can do.
 type tool struct {
 	def       models.ToolDef
 	schema    *jsonschema.Schema
@@ -96,6 +129,14 @@ type tool struct {
 	needs     func(arguments json.RawMessage) ([]tools.Need, error)
 	timeout   time.Duration
 	run       func(ctx context.Context, arguments json.RawMessage) (string, error)
+
+	server      string
+	original    string
+	summary     string
+	serverAbout string
+	alwaysShow  bool
+	title       string
+	risk        tools.Risk
 }
 
 // sensitive reports whether each call is recorded in the action log.
@@ -151,6 +192,7 @@ func parseSpecAt(ctx context.Context, a *agentosv1.AgentSpec, depth int, box *to
 		model:           a.GetModel(),
 		instructions:    a.GetInstructions(),
 		memory:          a.GetMemory(),
+		shortenOld:      a.ShortenOldResults == nil || a.GetShortenOldResults(),
 		maxSteps:        defaultMaxSteps,
 		timeout:         defaultTimeout,
 		crewAgents:      defaultCrewAgents,
@@ -178,20 +220,33 @@ func parseSpecAt(ctx context.Context, a *agentosv1.AgentSpec, depth int, box *to
 	if len(a.GetTools()) > maxToolsPerAgent {
 		return spec{}, bad("an agent may have at most %d tools", maxToolsPerAgent)
 	}
+	later := depth == 1 && (a.GetFindTools() == agentosv1.FindTools_FIND_TOOLS_ALWAYS ||
+		a.GetFindTools() == agentosv1.FindTools_FIND_TOOLS_UNSPECIFIED)
 	for i, t := range a.GetTools() {
 		var parsed []tool
 		var err error
 		switch {
 		case t.GetBuiltin() != nil:
 			parsed, err = parseBuiltin(t, box, session)
+			s.onComputer = s.onComputer || !slices.Contains(onlineTools, t.GetBuiltin().GetName())
 		case t.GetMcp() != nil:
-			parsed, err = parseMCP(ctx, t, box, session)
+			var need *tools.SignInNeeded
+			parsed, need, err = parseMCP(ctx, t, box, session, later)
+			if need != nil {
+				s.signInLater = append(s.signInLater, laterService{name: t.GetName(), about: t.GetMcp().GetAbout(),
+					server: need.Server, need: need, approval: t.GetRequiresApproval(), box: box, policy: policy})
+				continue
+			}
 		case t.GetDriver() != nil:
 			parsed, err = parseDriver(ctx, t, box, session)
 		default:
 			var one tool
 			one, err = parseTool(ctx, t, depth, box, policy, session)
 			parsed = []tool{one}
+		}
+		if setup := (*tools.SetupProblem)(nil); errors.As(err, &setup) {
+			return spec{}, &models.Error{Code: models.CodeInvalidRequest, Message: setup.ForPerson,
+				ForDeveloper: fmt.Sprintf("tools[%d]: %s", i, setup.Details)}
 		}
 		if err != nil {
 			return spec{}, bad("tools[%d]: %s", i, err.Error())
@@ -209,6 +264,12 @@ func parseSpecAt(ctx context.Context, a *agentosv1.AgentSpec, depth int, box *to
 			s.tools[p.def.Name] = p
 			s.defs = append(s.defs, p.def)
 		}
+	}
+	if err := s.parseConnectable(a); err != nil {
+		return spec{}, err
+	}
+	if err := s.decideFindTools(a.GetFindTools()); err != nil {
+		return spec{}, err
 	}
 	if s.usesComputer() {
 		limits := a.GetLimits()
@@ -246,20 +307,30 @@ func parseBuiltin(t *agentosv1.ToolSpec, box *tools.Module, session *tools.Sessi
 	return fromToolbox(made, t.GetRequiresApproval())
 }
 
-// parseMCP connects to an MCP server, or reuses the connection, and makes its tools for this run.
-func parseMCP(ctx context.Context, t *agentosv1.ToolSpec, box *tools.Module, session *tools.Session) ([]tool, error) {
+// parseMCP connects to an MCP server and makes its tools for this run; with later, a needed sign-in is returned, not asked.
+func parseMCP(ctx context.Context, t *agentosv1.ToolSpec, box *tools.Module, session *tools.Session, later bool) ([]tool, *tools.SignInNeeded, error) {
 	m := t.GetMcp()
 	switch {
 	case !namePattern.MatchString(t.GetName()):
-		return nil, errors.New("an MCP server's name must be 1-64 letters, digits, - or _")
+		return nil, nil, errors.New("an MCP server's name must be 1-64 letters, digits, - or _")
 	case len(t.GetEffects()) > 0 || t.GetLimits() != nil || t.GetParametersJson() != "":
-		return nil, fmt.Errorf("MCP server %q: effects, limits and parameters come from the server and cannot be set", t.GetName())
+		return nil, nil, fmt.Errorf("MCP server %q: effects, limits and parameters come from the server and cannot be set", t.GetName())
 	}
-	made, err := box.BuildMCP(ctx, tools.MCPServerFrom(t.GetName(), m), session)
+	server := tools.MCPServerFrom(t.GetName(), m)
+	if later {
+		made, need, err := box.BuildMCPOrNeedSignIn(ctx, server, session)
+		if need != nil || err != nil {
+			return nil, need, err
+		}
+		parsed, err := fromToolbox(made, t.GetRequiresApproval())
+		return parsed, nil, err
+	}
+	made, err := box.BuildMCP(ctx, server, session)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return fromToolbox(made, t.GetRequiresApproval())
+	parsed, err := fromToolbox(made, t.GetRequiresApproval())
+	return parsed, nil, err
 }
 
 // parseDriver lists a tool driver's tools and makes the ones the agent gets for this run.
@@ -272,7 +343,8 @@ func parseDriver(ctx context.Context, t *agentosv1.ToolSpec, box *tools.Module, 
 		return nil, fmt.Errorf("tool driver %q: effects, limits and parameters come from the driver and cannot be set", t.GetName())
 	}
 	made, err := box.BuildDriver(ctx, tools.DriverChoice{Name: t.GetName(), UseOnlyTheseTools: d.GetUseOnlyTheseTools(),
-		NeverUseTheseTools: d.GetNeverUseTheseTools(), AskBeforeUsing: d.GetAskBeforeUsing()}, session)
+		NeverUseTheseTools: d.GetNeverUseTheseTools(), AskBeforeUsing: d.GetAskBeforeUsing(),
+		AlwaysShowTheseTools: d.GetAlwaysShowTheseTools(), About: d.GetAbout()}, session)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +367,14 @@ func fromToolbox(made []tools.Tool, requiresApproval bool) ([]tool, error) {
 			needs:    bt.Needs,
 			timeout:  bt.Timeout,
 			run:      bt.Run,
+
+			server:      bt.Server,
+			original:    bt.Original,
+			summary:     bt.Summary,
+			serverAbout: bt.ServerAbout,
+			alwaysShow:  bt.AlwaysShow,
+			title:       bt.Title,
+			risk:        bt.Risk,
 		}
 		if bt.Touches != "" {
 			p.touches = []string{bt.Touches}
@@ -531,10 +611,7 @@ func shortValidation(err *jsonschema.ValidationError) string {
 	if first, rest, ok := strings.Cut(text, "\n"); ok && strings.HasPrefix(first, "jsonschema validation failed") {
 		text = strings.TrimSpace(rest)
 	}
-	if len(text) > 500 {
-		text = text[:500]
-	}
-	return text
+	return tidy.Cut(text, 500)
 }
 
 // bad returns an invalid_request error.

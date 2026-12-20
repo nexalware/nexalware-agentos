@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,6 +14,9 @@ import (
 
 // AliasProvider is the reserved prefix of tier aliases such as "nexalware/standard".
 const AliasProvider = "nexalware"
+
+// LeadAlias picks the strongest model that leads crew agents well, best first, for planning and leading.
+const LeadAlias = AliasProvider + "/lead"
 
 // AgentAlias picks models that call tools and lead crew agents well; it is the default model of agents.
 const AgentAlias = AliasProvider + "/agent"
@@ -25,8 +29,9 @@ var modelNamePattern = regexp.MustCompile(`^[a-z0-9-]{1,32}/[A-Za-z0-9._:/-]{1,1
 // Tier is a model quality level.
 type Tier string
 
-// Tiers, best first.
+// Tiers, best first; a premium model is used only when it is named, never chosen by the engine.
 const (
+	TierPremium  Tier = "premium"
 	TierFrontier Tier = "frontier"
 	TierStandard Tier = "standard"
 	TierSmall    Tier = "small"
@@ -35,6 +40,8 @@ const (
 // rank orders tiers: higher is better, 0 for an unknown tier.
 func (t Tier) rank() int {
 	switch t {
+	case TierPremium:
+		return 4
 	case TierFrontier:
 		return 3
 	case TierStandard:
@@ -50,7 +57,17 @@ func (t Tier) Rank() int {
 	return t.rank()
 }
 
+// Thinking is how hard a model thinks before it answers; empty leaves the model's own default.
+type Thinking string
+
+// ThinkHigh is used for planning, leading, recovering from failures and risky work.
+const ThinkHigh Thinking = "high"
+
 // ChatModel is a chat model the engine may pick on its own.
+//
+// Fields:
+//
+//	Thinking: The thinking levels the provider accepts for it; empty when it cannot be set.
 type ChatModel struct {
 	Model           string   `toml:"model"`
 	Tier            Tier     `toml:"tier"`
@@ -61,6 +78,7 @@ type ChatModel struct {
 	StopSequences   *bool    `toml:"stop_sequences"`
 	Features        []string `toml:"features"`
 	Price           *Price   `toml:"price"`
+	Thinking        []string `toml:"thinking"`
 }
 
 // Model features, each set only after live tests.
@@ -122,6 +140,14 @@ func (p Price) valid() bool {
 	return ok
 }
 
+// dearest returns the most a million output tokens can cost.
+func (p Price) dearest() float64 {
+	if p.Long != nil {
+		return max(p.Output, p.Long.Output)
+	}
+	return p.Output
+}
+
 // Has reports whether the model has a tested feature.
 func (m ChatModel) Has(feature string) bool {
 	return slices.Contains(m.Features, feature)
@@ -145,7 +171,7 @@ func (m ChatModel) provider() string {
 
 // abilities returns what every listing of one model must agree on.
 func (m ChatModel) abilities() string {
-	return fmt.Sprint(m.ContextWindow, m.Inputs, m.MinImageSide, m.MaxOutputTokens, m.stopSequencesWork(), m.Features, m.priceText())
+	return fmt.Sprint(m.ContextWindow, m.Inputs, m.MinImageSide, m.MaxOutputTokens, m.stopSequencesWork(), m.Features, m.priceText(), m.Thinking)
 }
 
 // priceText renders the price for comparing listings.
@@ -153,7 +179,8 @@ func (m ChatModel) priceText() string {
 	if m.Price == nil {
 		return "none"
 	}
-	return fmt.Sprintf("%+v", *m.Price)
+	text, _ := json.Marshal(m.Price)
+	return string(text)
 }
 
 // AudioModel is a speech-to-text or text-to-speech model; only speech models have voices and formats.
@@ -305,6 +332,11 @@ func validateChatModel(m ChatModel) error {
 	for _, feature := range m.Features {
 		if !slices.Contains([]string{FeatureTools, FeatureCrewAgents, FeatureWebSearch, FeatureCommands}, feature) {
 			return fmt.Errorf("model catalog entry %q has unknown feature %q", m.Model, feature)
+		}
+	}
+	for _, level := range m.Thinking {
+		if !slices.Contains([]string{"low", "medium", "high"}, level) {
+			return fmt.Errorf("model catalog entry %q has unknown thinking level %q; use low, medium or high", m.Model, level)
 		}
 	}
 	if m.Has(FeatureCrewAgents) && !m.Has(FeatureTools) {

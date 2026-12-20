@@ -4,6 +4,8 @@ package models
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
 )
 
 // Role is the author of a message.
@@ -103,6 +105,7 @@ type Request struct {
 	Stop        []string
 	Tools       []ToolDef
 	WebSearch   bool
+	Thinking    Thinking
 }
 
 // FinishReason says why generation stopped.
@@ -165,9 +168,5 @@ type Event struct {
 
 // boundedID caps an identifier from a provider so a misbehaving one cannot bloat records.
 func boundedID(s string) string {
-	const limit = 256
-	if len(s) > limit {
-		return s[:limit]
-	}
-	return s
+	return tidy.Cut(s, 256)
 }

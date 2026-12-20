@@ -138,6 +138,8 @@ def test_answers_are_drawn_a_whole_block_at_a_time() -> None:
     assert ready == "```py\nx = 1\n\ny = 2\n```\n\n" and rest == "after"
     assert _chat.activity("find_files") == "Searching for files"
     assert _chat.activity("my_tool") == "Using my_tool"
+    said = "Using Vercel: List projects"
+    assert _chat.activity("vercel__list_projects", said) == said
 
 
 def test_a_title_too_wide_or_with_other_letters_is_plain() -> None:

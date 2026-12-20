@@ -120,6 +120,9 @@ func (m *Module) Start(ctx context.Context, env kernel.Env) error {
 		env.Log.Warn("no providers configured yet; fill in a key in .env, it is picked up on the next request")
 	}
 	env.Log.Info("models ready", "providers", router.ProviderNames(), "catalog_models", len(router.Catalog().Chat))
+	if advice := router.PlanningAdvice(); advice != "" && len(router.ProviderNames()) > 0 {
+		env.Log.Warn(advice)
+	}
 	return nil
 }
 
@@ -176,7 +179,8 @@ func (m *Module) router(b *built) *Router {
 			described = append(described, dm)
 		}
 	}
-	return NewRouter(b.providers, b.catalog.withDrivers(described), b.resolved.FallbackModels, m.log).WithVoices(b.resolved.Voices)
+	return NewRouter(b.providers, b.catalog.withDrivers(described), b.resolved.FallbackModels, m.log).WithVoices(b.resolved.Voices).
+		WithMostPerMillionOutput(b.resolved.MostOutput)
 }
 
 // commit keeps what routing was built from and follows the drivers it uses. The caller holds m.mu.
@@ -287,6 +291,10 @@ func buildProvider(cfg ProviderConfig, client *http.Client) Provider {
 		return NewAnthropic(cfg, client)
 	case "ollama":
 		return NewOpenAI(cfg, client, cfg.MaxTokensField)
+	case "openai":
+		if hasResponses(cfg.BaseURL) {
+			return NewOpenAIResponses(cfg, client)
+		}
 	}
 	return WithAudio(NewOpenAI(cfg, client, cfg.MaxTokensField))
 }

@@ -87,3 +87,31 @@ func TestToolsAndCheckPrintPlainWords(t *testing.T) {
 		t.Errorf("check = %v:\n%s", err, out.String())
 	}
 }
+
+func TestTheCommandKnowsWhoseAccountToUse(t *testing.T) {
+	inFolder(t)
+	withKey := []string{"--url", "https://e.com", "--header", "Authorization: Bearer {MY_TOKEN}"}
+	signIn := []string{"--url", "https://e.com"}
+	for _, c := range []struct {
+		args   []string
+		user   string
+		shared bool
+	}{
+		{signIn, "me", false},
+		{withKey, "me", true},
+		{append([]string{"--user", "ada"}, withKey...), "ada", false},
+		{append([]string{"--shared"}, signIn...), "me", true},
+	} {
+		choice, err := chooseServers("check", c.args, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := choice.target(choice.servers[0])
+		if target.GetUser() != c.user || target.GetServer().GetOneAccountForEveryone() != c.shared {
+			t.Errorf("%v: user %q, shared %v", c.args, target.GetUser(), target.GetServer().GetOneAccountForEveryone())
+		}
+	}
+	if _, err := chooseServers("check", append([]string{"--shared", "--user", "ada"}, signIn...), true); err == nil {
+		t.Error("--shared with --user was allowed")
+	}
+}

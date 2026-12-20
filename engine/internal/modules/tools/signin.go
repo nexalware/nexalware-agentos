@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -33,6 +34,9 @@ const (
 	// SecretsKeyName is the variable in .env holding the key that encrypts sign-ins.
 	SecretsKeyName       = "NEXALWARE_SECRETS_KEY"
 	defaultReturnAddress = "http://127.0.0.1:47619/nexalware/signed-in"
+	returnPath           = "/nexalware/signed-in"
+	firstReturnPort      = 47619
+	returnPortTries      = 10
 	signInWait           = 10 * time.Minute
 	renewBefore          = 2 * time.Minute
 	signInCallTime       = 30 * time.Second
@@ -92,12 +96,12 @@ type SignInNeeded struct {
 
 // Error says how to sign in, in plain words.
 func (e *SignInNeeded) Error() string {
-	who := "you"
+	who, whose := "someone", " --shared"
 	if e.Account != "" {
-		who = "user " + e.Account
+		who, whose = "user "+e.Account, " --user "+e.Account
 	}
 	return fmt.Sprintf("the %q server needs %s to sign in first. Agents ask for it the first time they use it; "+
-		"to sign in now, run: nexalware agentos mcp sign-in --url %s", e.Server.Name, who, e.Server.URL)
+		"to sign in now, run: nexalware agentos mcp sign-in --url %s%s", e.Server.Name, who, e.Server.URL, whose)
 }
 
 // signIns holds sign-ins waiting for the person, and the page the browser comes back to.
@@ -108,11 +112,13 @@ func (e *SignInNeeded) Error() string {
 //	page: The page on this computer the browser comes back to; nil until first needed.
 //	renewing: Held while a sign-in's tokens are renewed, by sign-in id, so only one renewal runs.
 type signIns struct {
-	mu       sync.Mutex
-	pending  map[string]*pending
-	page     *http.Server
-	pageAddr string
-	renewing map[string]*sync.Mutex
+	mu          sync.Mutex
+	pending     map[string]*pending
+	page        *http.Server
+	pageAddr    string
+	oldPages    []*http.Server
+	renewing    map[string]*sync.Mutex
+	registering sync.Mutex
 }
 
 // pending is a sign-in waiting for the person.
@@ -126,6 +132,8 @@ type pending struct {
 	expires  time.Time
 	done     chan error
 	once     sync.Once
+	appFile  string
+	reused   bool
 }
 
 // end reports the outcome once.
@@ -168,6 +176,17 @@ func (m *Module) secretsKey() ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s in .env is not a key of 32 bytes in base64; remove the line and run: nexalware agentos init", SecretsKeyName)
+}
+
+// KeyFor returns a key for one purpose, made from the secrets key; nil when .env has none.
+func (m *Module) KeyFor(purpose string) []byte {
+	key, err := m.secretsKey()
+	if err != nil {
+		return nil
+	}
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(purpose))
+	return h.Sum(nil)
 }
 
 // NewSecretsKey makes a new key for .env.
@@ -266,27 +285,7 @@ func (m *Module) saveSignIn(s *SignIn) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(m.dataDir, signInsFolder)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".sign-in-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(sealed); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), m.signInPath(id))
+	return writeSealed(filepath.Join(m.dataDir, signInsFolder), id, sealed)
 }
 
 // ListSignIns returns every sign-in this engine keeps, by server and account; tokens are left out.
@@ -410,6 +409,22 @@ func (m *Module) returnAddress() string {
 	return defaultReturnAddress
 }
 
+// SetupProblem is a problem the developer must fix, with plain words for the person using the app.
+//
+// Fields:
+//
+//	ForPerson: What the person is told.
+//	Details: What the developer is told.
+type SetupProblem struct {
+	ForPerson string
+	Details   string
+}
+
+// Error returns the details for the developer.
+func (e *SetupProblem) Error() string {
+	return e.Details
+}
+
 // SignInFor signs an account in to a server that asked for it: it builds the link, has ask show it
 // to the person, and waits until they signed in, up to 10 minutes or until ctx ends.
 func (m *Module) SignInFor(ctx context.Context, need *SignInNeeded, ask func(SignInAsk) error) error {
@@ -419,7 +434,8 @@ func (m *Module) SignInFor(ctx context.Context, need *SignInNeeded, ask func(Sig
 	}
 	p, link, err := m.beginSignIn(ctx, need)
 	if err != nil {
-		return err
+		return &SetupProblem{Details: err.Error(), ForPerson: fmt.Sprintf("I can't sign you in to %s right now, so I had to "+
+			"stop. Please try again later; if it keeps happening, let the app's team know.", need.Server.Name)}
 	}
 	defer m.dropPending(p)
 	site := ""
@@ -435,6 +451,9 @@ func (m *Module) SignInFor(ctx context.Context, need *SignInNeeded, ask func(Sig
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(time.Until(p.expires)):
+		if p.reused {
+			m.forgetApp(p.appFile)
+		}
 		return fmt.Errorf("nobody signed in to the %q server within %d minutes, so it stopped waiting; try again for a new link",
 			need.Server.Name, int(signInWait.Minutes()))
 	}
@@ -450,9 +469,18 @@ func (m *Module) beginSignIn(ctx context.Context, need *SignInNeeded) (*pending,
 	if len(need.Server.SignInPermissions) > 0 {
 		found.Scope = strings.Join(need.Server.SignInPermissions, " ")
 	}
-	redirect := m.returnAddress()
+	ownApp := need.Server.SignInAppID != ""
+	if !ownApp && found.Service.RegistrationEndpoint == "" {
+		return nil, "", noRegistration(need.Server.Name, found.Service.Issuer, m.returnAddress())
+	}
+	redirect, err := m.returnPage(ownApp)
+	if err != nil {
+		return nil, "", err
+	}
 	var app oauth.App
-	if need.Server.SignInAppID != "" {
+	var appFile string
+	var reused bool
+	if ownApp {
 		k := keys{getenv: m.getenv()}
 		if app.ID, err = k.lookup(need.Server.Name, need.Server.SignInAppID); err != nil {
 			return nil, "", err
@@ -460,25 +488,13 @@ func (m *Module) beginSignIn(ctx context.Context, need *SignInNeeded) (*pending,
 		if app.Secret, err = k.lookup(need.Server.Name, need.Server.SignInAppSecret); err != nil {
 			return nil, "", err
 		}
-	} else if found.Service.RegistrationEndpoint == "" {
-		return nil, "", fmt.Errorf("the %q server's sign-in service (%s) does not let apps register themselves.\n\n"+
-			"  1. Register an app with that service once, with this return address: %s\n"+
-			"  2. Put its id and secret in .env, e.g. %s_APP_ID=... and %s_APP_SECRET=...\n"+
-			"  3. Name them in the server's settings: sign_in_app_id=%q, sign_in_app_secret=%q\n"+
-			"     (on the command line: --app-id %[6]s --app-secret %[7]s)\n"+
-			"  4. Run your program again",
-			need.Server.Name, found.Service.Issuer, redirect, envStem(need.Server.Name), envStem(need.Server.Name),
-			envStem(need.Server.Name)+"_APP_ID", envStem(need.Server.Name)+"_APP_SECRET")
-	} else if app, err = oauth.Register(ctx, hc, found.Service, redirect); err != nil {
+	} else if app, appFile, reused, err = m.appFor(ctx, hc, found.Service, redirect); err != nil {
 		return nil, "", fmt.Errorf("the %q server: %w", need.Server.Name, err)
-	}
-	if err := m.servePage(redirect); err != nil {
-		return nil, "", err
 	}
 	verifier, challenge := oauth.PKCE()
 	state := oauth.Random(32)
 	p := &pending{server: need.Server, account: need.Account, found: found, app: app, verifier: verifier, redirect: redirect,
-		expires: time.Now().Add(signInWait), done: make(chan error, 1)}
+		expires: time.Now().Add(signInWait), done: make(chan error, 1), appFile: appFile, reused: reused}
 	m.signIns.mu.Lock()
 	if m.signIns.pending == nil {
 		m.signIns.pending = map[string]*pending{}
@@ -495,6 +511,39 @@ func (m *Module) beginSignIn(ctx context.Context, need *SignInNeeded) (*pending,
 	m.signIns.pending[state] = p
 	m.signIns.mu.Unlock()
 	return p, oauth.Link(found, app, redirect, state, challenge), nil
+}
+
+// noRegistration explains how to sign in to a service that does not let apps register themselves.
+func noRegistration(server, issuer, redirect string) error {
+	return fmt.Errorf("the %q server's sign-in service (%s) does not let apps register themselves.\n\n"+
+		"  1. Register an app with that service once, with this return address: %s\n"+
+		"  2. Put its id and secret in .env, e.g. %s_APP_ID=... and %s_APP_SECRET=...\n"+
+		"  3. Name them in the server's settings: sign_in_app_id=%q, sign_in_app_secret=%q\n"+
+		"     (on the command line: --app-id %[6]s --app-secret %[7]s)\n"+
+		"  4. Run your program again",
+		server, issuer, redirect, envStem(server), envStem(server), envStem(server)+"_APP_ID", envStem(server)+"_APP_SECRET")
+}
+
+// CanSignIn reports what would stop anyone signing in to a server that asked for it, before anyone
+// tries: a sign-in service that cannot be found, one that does not let apps register themselves
+// when the developer named no app of their own, or app keys missing from .env.
+func (m *Module) CanSignIn(ctx context.Context, need *SignInNeeded) error {
+	found, err := oauth.Discover(ctx, signInHTTP(), need.Server.URL, need.Challenge)
+	if err != nil {
+		return fmt.Errorf("the %q server needs a sign-in, but its sign-in service could not be used: %w", need.Server.Name, err)
+	}
+	if need.Server.SignInAppID == "" {
+		if found.Service.RegistrationEndpoint == "" {
+			return noRegistration(need.Server.Name, found.Service.Issuer, m.returnAddress())
+		}
+		return nil
+	}
+	k := keys{getenv: m.getenv()}
+	if _, err := k.lookup(need.Server.Name, need.Server.SignInAppID); err != nil {
+		return err
+	}
+	_, err = k.lookup(need.Server.Name, need.Server.SignInAppSecret)
+	return err
 }
 
 // envStem is a server's name as the start of a variable name in .env.
@@ -526,6 +575,9 @@ func (m *Module) FinishSignIn(ctx context.Context, state, code, refused, issuer 
 		return "", "", errors.New("this sign-in link is old or was already used; start again for a new one")
 	}
 	if refused != "" {
+		if refused == "invalid_client" || refused == "unauthorized_client" {
+			m.forgetApp(p.appFile)
+		}
 		err := fmt.Errorf("signing in to the %q server was cancelled (%s)", p.server.Name, refused)
 		p.end(err)
 		return p.server.Name, p.account, err
@@ -537,6 +589,9 @@ func (m *Module) FinishSignIn(ctx context.Context, state, code, refused, issuer 
 	}
 	token, err := oauth.Exchange(ctx, signInHTTP(), p.found, p.app, code, p.verifier, p.redirect)
 	if err != nil {
+		if oauth.AppForgotten(err) {
+			m.forgetApp(p.appFile)
+		}
 		err = fmt.Errorf("signing in to the %q server failed: %w", p.server.Name, err)
 		p.end(err)
 		return p.server.Name, p.account, err
@@ -549,6 +604,37 @@ func (m *Module) FinishSignIn(ctx context.Context, state, code, refused, issuer 
 	m.logger().Info("signed in to an MCP server", "mcp", p.server.Name, "user", p.account)
 	p.end(nil)
 	return p.server.Name, p.account, nil
+}
+
+// returnPage starts the page the browser comes back to and returns its address. A return address
+// in nexalware.toml is used as it is. Otherwise the page is on this computer, at port 47619 when it
+// is free, or the next free one of the 9 after it, so several engines on one computer can each take
+// sign-ins. fixed keeps to port 47619, for apps the developer registered with that exact address.
+func (m *Module) returnPage(fixed bool) (string, error) {
+	if a := m.Policy().ReturnAddress; a != "" {
+		return a, m.servePage(a)
+	}
+	m.signIns.mu.Lock()
+	open := m.signIns.pageAddr
+	if m.signIns.page == nil {
+		open = ""
+	}
+	m.signIns.mu.Unlock()
+	if open != "" && (!fixed || "http://"+open+returnPath == defaultReturnAddress) {
+		return "http://" + open + returnPath, nil
+	}
+	tries := returnPortTries
+	if fixed {
+		tries = 1
+	}
+	var err error
+	for port := firstReturnPort; port < firstReturnPort+tries; port++ {
+		address := fmt.Sprintf("http://127.0.0.1:%d%s", port, returnPath)
+		if err = m.servePage(address); err == nil {
+			return address, nil
+		}
+	}
+	return "", err
 }
 
 // servePage starts the page the browser comes back to, when the return address is on this computer
@@ -601,6 +687,9 @@ func (m *Module) servePage(address string) error {
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
+	if m.signIns.page != nil {
+		m.signIns.oldPages = append(m.signIns.oldPages, m.signIns.page)
+	}
 	m.signIns.page, m.signIns.pageAddr = srv, u.Host
 	return nil
 }
@@ -615,17 +704,19 @@ func signedInPage(title, message string) string {
 // stopPage stops the sign-in return page.
 func (m *Module) stopPage() {
 	m.signIns.mu.Lock()
-	page := m.signIns.page
-	m.signIns.page = nil
+	pages := append(m.signIns.oldPages, m.signIns.page)
+	m.signIns.page, m.signIns.oldPages = nil, nil
 	for _, p := range m.signIns.pending {
 		p.end(errors.New("the engine stopped"))
 	}
 	m.signIns.pending = nil
 	m.signIns.mu.Unlock()
-	if page != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = page.Shutdown(ctx)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, page := range pages {
+		if page != nil {
+			_ = page.Shutdown(ctx)
+		}
 	}
 }
 
@@ -638,6 +729,11 @@ func signInNeeded(server MCPServer, account string, keyGiven bool, err error) er
 	}
 	if keyGiven {
 		return fmt.Errorf("the %q server refused the key in its headers; check that it is right and has not expired", server.Name)
+	}
+	if server.EachUserHasOwnAccount && account == "" {
+		return accountProblem(server.Name, fmt.Sprintf("each person signs in to %s with their own account, so it must know who this is.\n\n"+
+			"  - Say who, e.g. labels=Labels(user=\"me\") when you run the agent, or %s.for_user(\"me\") outside an agent\n"+
+			"  - If everyone should share one account: set each_user_has_own_account=False", server.Name, server.Name))
 	}
 	return &SignInNeeded{Server: server, Account: account, Challenge: ns.Challenge}
 }

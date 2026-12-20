@@ -27,6 +27,11 @@ const (
 	stopTimeout   = 10 * time.Second
 )
 
+// terminalEnv holds the variables set before this command read .env. The engine
+// starts with only these, so it reads .env itself and later .env edits apply;
+// nil means the engine inherits this process's variables.
+var terminalEnv []string
+
 // engineCommand runs nexalware agentos engine start|stop|restart|status|logs.
 func engineCommand(args []string) error {
 	if len(args) == 0 {
@@ -92,7 +97,7 @@ func launchEngine(listen string) (*agentosv1.StatusResponse, bool, error) {
 	}
 	defer logs.Close()
 
-	cmd := exec.Command(bin, "-listen", listen, "-env-file", ".env")
+	cmd := engineProcess(bin, listen)
 	cmd.Stdout, cmd.Stderr = logs, logs
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
@@ -254,6 +259,13 @@ func queryStatus(address string) (*agentosv1.StatusResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return client.Status(ctx, &agentosv1.StatusRequest{})
+}
+
+// engineProcess builds the engine command with the terminal's variables only.
+func engineProcess(bin, listen string) *exec.Cmd {
+	cmd := exec.Command(bin, "-listen", listen, "-env-file", ".env")
+	cmd.Env = terminalEnv
+	return cmd
 }
 
 // enginePath finds nexalware-engine: NEXALWARE_ENGINE_BIN, next to this program, or on PATH.

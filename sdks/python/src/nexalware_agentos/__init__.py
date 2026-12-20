@@ -1,4 +1,16 @@
-"""Nexalware AgentOS: the open-source agent OS. This is its Python SDK."""
+"""Nexalware AgentOS: the open-source agent OS. This is its Python SDK.
+
+gRPC, which the SDK uses to talk to the engine, prints info lines such as
+"Other threads are currently calling into gRPC, skipping fork() handlers"
+whenever a program is started, for example when a sign-in opens the browser.
+They look like crashes, so the SDK sets GRPC_VERBOSITY to ERROR before gRPC
+starts. Real gRPC errors are still shown, and a GRPC_VERBOSITY you set yourself
+is kept.
+"""
+
+import os
+
+os.environ.setdefault("GRPC_VERBOSITY", "ERROR")
 
 from nexalware_agentos import actions, agents, audio, driver, mcp, models, toolbox
 from nexalware_agentos._engine import Engine
@@ -15,6 +27,8 @@ from nexalware_agentos.agents import (
     AsyncAgentRun,
     CrewAgentSummary,
     Notice,
+    Plan,
+    PlanTask,
     Tool,
     ToolContext,
     ToolDefinitionError,
@@ -64,6 +78,8 @@ __all__ = [
     "Message",
     "NexalwareError",
     "Notice",
+    "Plan",
+    "PlanTask",
     "Reply",
     "SignIn",
     "SignInRequest",

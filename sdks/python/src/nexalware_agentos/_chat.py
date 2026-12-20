@@ -126,13 +126,14 @@ def has_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def activity(tool: str) -> str:
+def activity(tool: str, message: str = "") -> str:
     """Say in a few plain words what a tool is doing.
 
     Args:
         tool: The tool's name.
+        message: The engine's own words for it, used for tools that are not built in.
     """
-    return _ACTIVITY.get(tool, f"Using {tool}")
+    return _ACTIVITY.get(tool) or _ask.safe_text(message) or f"Using {tool}"
 
 
 def split_blocks(text: str) -> tuple[str, str]:
@@ -462,8 +463,8 @@ class Conversation:
                             self._speak(written)
                             written = ""
                         if event.tool not in _TOLD_BY_NOTICES:
-                            self._step(activity(event.tool))
-                        self.screen.busy(activity(event.tool) + "…")
+                            self._step(activity(event.tool, event.message))
+                        self.screen.busy(activity(event.tool, event.message) + "…")
                     elif event.kind == "approval" and written.strip():
                         self._speak(written)
                         written = ""

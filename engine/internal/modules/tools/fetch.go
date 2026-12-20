@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
 )
 
 const (
@@ -249,10 +251,7 @@ func partOf(text string, n, size int) (string, int, int) {
 	for len(text) > size {
 		cut := strings.LastIndex(text[:size], "\n")
 		if cut < size/2 {
-			cut = size
-			for cut > 0 && !utf8.RuneStart(text[cut]) {
-				cut--
-			}
+			cut = len(tidy.Cut(text, size))
 		}
 		parts, text = append(parts, text[:cut]), strings.TrimLeft(text[cut:], "\n")
 	}

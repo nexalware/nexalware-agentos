@@ -525,6 +525,11 @@ message StartRun {
 //   model: A model or tier; empty means "nexalware/agent".
 //   memory: Keep the thread's history in the owner's memory store.
 //   crew_agents: How many crew agents may run at once; unset means 4, 0 turns them off, at most 16.
+//   find_tools: Unset means FIND_TOOLS_ALWAYS.
+//   can_be_connected: Services the person could connect, suggested only when a task needs one; those
+//     the agent already has are skipped. Needs find_tools, so FIND_TOOLS_NEVER is refused with it.
+//   shorten_old_results: In long conversations, send only the start of old tool results; the model can
+//     read them in full. Needs memory; unset means true.
 message AgentSpec {
   string name = 1;
   string model = 2;
@@ -533,6 +538,27 @@ message AgentSpec {
   AgentLimits limits = 5;
   repeated ToolSpec tools = 6;
   optional int32 crew_agents = 7;
+  FindTools find_tools = 8;
+  repeated ConnectableService can_be_connected = 9;
+  optional bool shorten_old_results = 10;
+}
+
+// ConnectableService is a service the app offers that the person has not connected.
+//
+// Fields:
+//   name: The name its MCP server or driver gets once connected.
+//   about: What it is for, in a few words, e.g. "pages and notes".
+message ConnectableService {
+  string name = 1;
+  string about = 2;
+}
+
+// FindTools is whether MCP and driver tools are found when needed or all sent.
+enum FindTools {
+  FIND_TOOLS_UNSPECIFIED = 0;
+  FIND_TOOLS_ALWAYS = 1;
+  FIND_TOOLS_WHEN_THERE_ARE_MANY = 2;
+  FIND_TOOLS_NEVER = 3;
 }
 
 // AgentLimits bound a run; unset fields take the engine's defaults.
@@ -600,10 +626,14 @@ message ToolSpec {
 //   never_use_these_tools: The agent never gets these.
 //   ask_before_using: These ask the approver before every call, on top of the tools the driver
 //     or the owner already makes ask.
+//   always_show_these_tools: Sent from the start.
+//   about: What the driver is for.
 message DriverTools {
   repeated string use_only_these_tools = 1;
   repeated string never_use_these_tools = 2;
   repeated string ask_before_using = 3;
+  repeated string always_show_these_tools = 4;
+  string about = 5;
 }
 
 // ToolLimits bound the amount a sensitive tool moves.
@@ -644,14 +674,17 @@ message BuiltinTool {
 //   use_only_these_tools: When set, the agent gets only these of the server's tools.
 //   never_use_these_tools: The agent never gets these.
 //   run_without_asking: These run without asking; every other tool asks first.
-//   each_user_has_own_account: Each user (labels.user) signs in, or brings user_secrets, with their
-//     own account; the owner's .env and sign-in are never used for them.
+//   each_user_has_own_account: Always so now, unless one_account_for_everyone; read no more.
 //   download_if_missing: Let npx, uvx and docker download what the start command needs.
 //   seconds_per_call: How long one call may take; 0 means 60, at most 900.
 //   sign_in_app_id, sign_in_app_secret: Names of variables in .env holding an app registered
 //     with the server's sign-in service, for services that do not let apps register themselves.
 //   sign_in_permissions: What signing in asks the person to allow (OAuth scopes), e.g. "repo";
 //     empty asks for what the server says it needs.
+//   about: What it is for; empty uses its own description.
+//   always_show_these_tools: Sent from the start.
+//   one_account_for_everyone: Everyone uses the owner's .env keys and sign-in. When false, each user
+//     (labels.user) signs in, or brings user_secrets, with their own, and never uses the owner's.
 message McpServer {
   repeated string start_command = 1;
   string url = 2;
@@ -660,12 +693,15 @@ message McpServer {
   repeated string use_only_these_tools = 5;
   repeated string never_use_these_tools = 6;
   repeated string run_without_asking = 7;
-  bool each_user_has_own_account = 8;
+  bool each_user_has_own_account = 8 [deprecated = true];
   bool download_if_missing = 9;
   double seconds_per_call = 10;
   string sign_in_app_id = 11;
   string sign_in_app_secret = 12;
   repeated string sign_in_permissions = 13;
+  string about = 14;
+  repeated string always_show_these_tools = 15;
+  bool one_account_for_everyone = 16;
 }
 
 // ToolResult answers one ToolCallRequested.
@@ -692,6 +728,8 @@ message ToolResult {
 //   always: Approve, and allow what asks names for this agent in every later task on this computer,
 //     where can_approve_always allows it. The person sees and removes these with
 //     nexalware agentos approvals list|forget.
+//   all_reading: Approve, and for the rest of the run every tool that the service in reads_from says
+//     only reads, where reads_from is set.
 message ApprovalDecision {
   string approval_id = 1;
   bool approved = 2;
@@ -700,6 +738,7 @@ message ApprovalDecision {
   string approver = 5;
   bool confirm_repeat = 6;
   bool always = 7;
+  bool all_reading = 8;
 }
 
 // CancelRun stops the run and every crew agent.
@@ -718,7 +757,47 @@ message AgentEvent {
     ApprovalRequired approval = 5;
     RunCompleted completed = 6;
     SignInRequired sign_in_required = 7;
+    PlanChanged plan = 8;
   }
+}
+
+// PlanTaskStatus is where a task of a plan stands; only the engine sets it. NEEDS_DECISION: someone must
+// say whether it may start. SKIPPED: it will not run unless the person asks for it.
+enum PlanTaskStatus {
+  PLAN_TASK_STATUS_UNSPECIFIED = 0;
+  PLAN_TASK_STATUS_WAITING = 1;
+  PLAN_TASK_STATUS_WORKING = 2;
+  PLAN_TASK_STATUS_DONE = 3;
+  PLAN_TASK_STATUS_FAILED = 4;
+  PLAN_TASK_STATUS_NEEDS_DECISION = 5;
+  PLAN_TASK_STATUS_SKIPPED = 6;
+}
+
+// PlanTask is one task of a plan.
+//
+// Fields:
+//   label: The task in a few words, for the person.
+//   after: The ids of the tasks it waits for.
+//   result: What it found or did, once done; shortened when long.
+//   why: Why it failed, was skipped or needs a decision.
+message PlanTask {
+  int32 id = 1;
+  string label = 2;
+  string task = 3;
+  repeated int32 after = 4;
+  PlanTaskStatus status = 5;
+  string result = 6;
+  string why = 7;
+}
+
+// PlanChanged is the whole plan, sent every time a task's status changes, e.g. for a live checklist.
+//
+// Fields:
+//   paused: Why nothing new starts until the person answers; empty while the plan runs.
+message PlanChanged {
+  string run_id = 1;
+  repeated PlanTask tasks = 2;
+  string paused = 3;
 }
 
 // SignInRequired asks the person to sign in to an MCP server; the run waits up to 10 minutes.
@@ -728,11 +807,13 @@ message AgentEvent {
 //   link: Where to sign in; open it in the person's browser.
 //   site: The sign-in page's host, e.g. github.com, to tell people where they are going.
 //   user: The user who should sign in (labels.user); empty for the owner of the engine.
+//   message: Why, in plain words for the person; empty when the run has not started yet.
 message SignInRequired {
   string server = 1;
   string link = 2;
   string site = 3;
   string user = 4;
+  string message = 5;
 }
 
 // RunStarted is the first event of a run.
@@ -753,7 +834,12 @@ message RunStarted {
 // something in its own window, e.g. whether to let Terminal control Safari, and the agent waits for
 // the answer; show it to the person. FILE_CHANGED: a built-in tool made, changed, moved or deleted a
 // file or folder; path, diff, added and removed say how. COMMAND_RAN: a built-in tool started a
-// command; message is the command.
+// command; message is the command. WAITING: the AI service is busy and the agent waits; message
+// says why and for how long. SERVICE_UNAVAILABLE: a service the agent needed could not be used; message
+// says so for the person, for_developer says why. WORKING_IN_PARTS: a tool's result is more than the
+// app's AI plan takes at once, so the agent reads it in parts; message says so for the person.
+// LOOKING_FOR_TOOLS: the agent searches for a tool it needs. SERVICE_CAN_BE_CONNECTED: the task needs a
+// service from can_be_connected; service names it, so the app can show a button to connect it.
 enum ProgressKind {
   PROGRESS_KIND_UNSPECIFIED = 0;
   PROGRESS_KIND_CREW_AGENT_STARTED = 1;
@@ -767,6 +853,11 @@ enum ProgressKind {
   PROGRESS_KIND_SYSTEM_ASKING = 9;
   PROGRESS_KIND_FILE_CHANGED = 10;
   PROGRESS_KIND_COMMAND_RAN = 11;
+  PROGRESS_KIND_WAITING = 12;
+  PROGRESS_KIND_SERVICE_UNAVAILABLE = 13;
+  PROGRESS_KIND_WORKING_IN_PARTS = 14;
+  PROGRESS_KIND_LOOKING_FOR_TOOLS = 15;
+  PROGRESS_KIND_SERVICE_CAN_BE_CONNECTED = 16;
 }
 
 // Progress says what is happening, in plain words fit for the end user.
@@ -782,6 +873,8 @@ enum ProgressKind {
 //   diff: FILE_CHANGED: the lines removed ("- ") and added ("+ ") with a little context ("  "),
 //     shortened for long changes; empty for folders, moves and deletes.
 //   added, removed: FILE_CHANGED: how many lines were added and removed.
+//   for_developer: Technical details for the developer's log and terminal, never the end user.
+//   service: LOOKING_FOR_TOOLS, SERVICE_CAN_BE_CONNECTED: the service it is about, if one.
 message Progress {
   ProgressKind kind = 1;
   string run_id = 2;
@@ -793,6 +886,8 @@ message Progress {
   string diff = 8;
   int32 added = 9;
   int32 removed = 10;
+  string for_developer = 11;
+  string service = 12;
 }
 
 // ToolCallRequested asks the SDK to run one of its function tools.
@@ -830,6 +925,14 @@ message ToolCallRequested {
 //   can_approve_always: always is allowed: only for changing or deleting files in a folder, the
 //     internet for commands, or a program's commands; never for keys, system folders, installs, money,
 //     repeats or tools that ask every time.
+//   why: The model's own reason, in one plain sentence; empty when it gave none or broke the rules for it.
+//     Never proof of what will run: always show action, details and warning with it.
+//   action: What will run, from the engine, to follow "Your assistant wants to", e.g. "use Vercel: Request rollback".
+//   details: The arguments with readable labels; long values are cut here and whole in arguments_json.
+//   warning: What to be careful about, from the engine; empty for nothing.
+//   task: The plan's task or crew agent's part it belongs to, in a few words; empty for the agent itself.
+//   reads_from: The service, as people read it, when it says this tool only reads: all_reading is
+//     allowed. Empty otherwise.
 message ApprovalRequired {
   string approval_id = 1;
   string run_id = 2;
@@ -844,6 +947,18 @@ message ApprovalRequired {
   string agent = 11;
   string asks = 12;
   bool can_approve_always = 13;
+  string why = 14;
+  string action = 15;
+  repeated ApprovalDetail details = 16;
+  string warning = 17;
+  string task = 18;
+  string reads_from = 19;
+}
+
+// ApprovalDetail is one argument of a call, written for a person.
+message ApprovalDetail {
+  string label = 1;
+  string value = 2;
 }
 
 // CrewAgentOutcome is how a crew agent ended.

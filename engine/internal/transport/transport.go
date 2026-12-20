@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/protoadapt"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -47,6 +48,20 @@ func ErrorRetry(code codes.Code, reason, message string, after time.Duration) er
 	info := &errdetails.ErrorInfo{Reason: reason, Domain: ErrorDomain}
 	retry := &errdetails.RetryInfo{RetryDelay: durationpb.New(after)}
 	if withInfo, err := st.WithDetails(info, retry); err == nil {
+		return withInfo.Err()
+	}
+	return st.Err()
+}
+
+// ErrorFor builds an Error whose message is for the person, with details for the developer in ErrorInfo metadata.
+func ErrorFor(code codes.Code, reason, message string, after time.Duration, forDeveloper string) error {
+	st := status.New(code, message)
+	details := []protoadapt.MessageV1{&errdetails.ErrorInfo{Reason: reason, Domain: ErrorDomain,
+		Metadata: map[string]string{"for_developer": forDeveloper}}}
+	if after > 0 {
+		details = append(details, &errdetails.RetryInfo{RetryDelay: durationpb.New(after)})
+	}
+	if withInfo, err := st.WithDetails(details...); err == nil {
 		return withInfo.Err()
 	}
 	return st.Err()

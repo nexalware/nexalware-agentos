@@ -16,15 +16,17 @@ import (
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
 )
 
 // Words the model reads when a sensitive call did not simply succeed.
 const (
-	nothingDone  = " Nothing was done."
-	mayHaveRun   = " It may or may not have happened: check before trying again, and do not repeat it blindly."
-	writeTimeout = 10 * time.Second
-	maxSummary   = 1000
-	maxText      = 256
+	nothingDone    = " Nothing was done."
+	mayHaveRun     = " It may or may not have happened: check before trying again, and do not repeat it blindly."
+	writeTimeout   = 10 * time.Second
+	maxSummary     = 1000
+	maxLoggedError = 500
+	maxText        = 256
 )
 
 // sensitiveState is one agent's memory of its sensitive actions in a run, shared with its crew agents so
@@ -35,17 +37,19 @@ const (
 //	turn: Held for the whole of each sensitive call, so they run one at a time and ask one at a time.
 //	done: Tool and argument hash of every action that may have happened, to spot repeats.
 //	spent: Amount per tool that counts toward max_total.
-//	forRun: Tools approved for the rest of the run.
+//	forRun: Tools approved for the rest of the run, and readingKey for all of a service's reading.
+//	past: Changes already made for the plan, so no other task or retry makes them again.
 type sensitiveState struct {
 	turn   *sync.Mutex
 	done   map[string]bool
 	spent  map[string]float64
 	forRun map[string]string
+	past   map[string]pastChange
 }
 
 // newSensitive returns an empty memory of sensitive actions.
 func newSensitive() sensitiveState {
-	return sensitiveState{turn: &sync.Mutex{}, done: map[string]bool{}, spent: map[string]float64{}, forRun: map[string]string{}}
+	return sensitiveState{turn: &sync.Mutex{}, done: map[string]bool{}, spent: map[string]float64{}, forRun: map[string]string{}, past: map[string]pastChange{}}
 }
 
 // openLog opens the action log for a run whose agents have sensitive tools; without it they cannot run.
@@ -80,8 +84,8 @@ func (r *run) decide(d *agentosv1.ApprovalDecision) {
 
 // sensitiveCall runs one call of a sensitive tool: it checks limits, records the action, asks for
 // approval when needed, runs it once, and records what happened. missing is what a built-in tool's
-// call needs that the person has not allowed for the run yet.
-func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, arguments string, missing []tools.Need) models.Message {
+// call needs that the person has not allowed for the run yet; reason is the model's, for the person.
+func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, arguments string, missing []tools.Need, reason string) models.Message {
 	r.sensitive.turn.Lock()
 	defer r.sensitive.turn.Unlock()
 	if len(missing) > 0 && r.s.session != nil {
@@ -90,6 +94,10 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 	sum := sha256.Sum256([]byte(canonical(arguments)))
 	hash := hex.EncodeToString(sum[:])
 	repeatKey := t.def.Name + "/" + hash
+	if m, stop := r.changedBefore(c, t, repeatKey); stop {
+		return m
+	}
+	people := t.people(arguments)
 	a := actions.Action{
 		ID: newID("act"), RunID: r.id, Agent: r.spec.name, Tool: t.def.Name, Arguments: arguments,
 		ArgumentsHash: hash, Effects: t.effects, User: r.labels.User, Thread: r.labels.Thread,
@@ -104,11 +112,8 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 	if why == "" {
 		why = r.declinedBefore(t.def.Name, repeatKey)
 	}
-	approvedBy, preApproved := r.sensitive.forRun[t.def.Name]
-	if !preApproved && r.s.session != nil {
-		approvedBy, preApproved = r.s.session.ToolApproved(t.def.Name)
-	}
-	needsAsking := t.approval && !(preApproved && !a.Repeat) || len(missing) > 0
+	approvedBy, preApproved := r.approvedEarlier(t)
+	needsAsking := t.approval && !(preApproved && !a.Repeat) || len(missing) > 0 || people >= manyPeople
 	if why == "" && needsAsking && !r.reserveApproval() {
 		why = fmt.Sprintf("this run already asked for %d approvals, the most allowed", maxApprovalsPerRun)
 	}
@@ -127,7 +132,7 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 		return toolError(c, "refused: "+why+"."+nothingDone)
 	}
 	if a.Status == actions.AwaitingApproval {
-		if why = r.approve(ctx, t, a, missing); why != "" {
+		if why = r.approve(ctx, t, a, missing, reason); why != "" {
 			return toolError(c, why+nothingDone)
 		}
 		ctx = tools.Approved(ctx)
@@ -139,19 +144,21 @@ func (r *run) sensitiveCall(ctx context.Context, c models.ToolCall, t tool, argu
 	answer, how, reason := r.perform(ctx, c, t, arguments, a.ID, a.IdempotencyKey)
 	switch how {
 	case answered:
+		r.sensitive.past[repeatKey] = pastChange{run: r.id, known: true, output: answer.output}
 		r.move(a, actions.Running, actions.Change{Status: actions.Done, Output: answer.output})
-		return withPictures(toolOutput(c, answer.output), answer.pictures)
+		return withPictures(toolOutput(c, tidy.Text(answer.output)), answer.pictures)
 	case reportedError:
 		r.move(a, actions.Running, actions.Change{Status: actions.Failed, Error: answer.err})
 		return toolError(c, answer.err+"."+mayHaveRun)
 	}
+	r.sensitive.past[repeatKey] = pastChange{run: r.id}
 	r.move(a, actions.Running, actions.Change{Status: actions.Unknown, Reason: reason})
 	return toolError(c, "no result came back: "+reason+"."+mayHaveRun)
 }
 
 // approve asks the approver and waits, with the run's clock stopped; it returns why nothing will be
 // done, or "" when the action was approved.
-func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []tools.Need) string {
+func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []tools.Need, why string) string {
 	answer := make(chan *agentosv1.ApprovalDecision, 1)
 	r.s.mu.Lock()
 	r.s.approvals[a.ID] = answer
@@ -164,8 +171,10 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []t
 	request := &agentosv1.ApprovalRequired{
 		ApprovalId: a.ID, RunId: r.id, Tool: t.def.Name, ArgumentsJson: a.Arguments,
 		TimeoutSeconds: r.spec.approvalTimeout.Seconds(), Summary: summary(t.def.Name, a.Arguments),
-		Repeat: a.Repeat, Amount: a.Amount, CanApproveForRun: !t.money() && !a.Repeat && !onlyEveryTime(missing), Agent: r.spec.name,
+		Repeat: a.Repeat, Amount: a.Amount, CanApproveForRun: !t.money() && !a.Repeat && t.people(a.Arguments) < manyPeople && !onlyEveryTime(missing), Agent: r.spec.name,
 		Asks: cmp.Or(asks(missing), t.asking), CanApproveAlways: !t.approval && !a.Repeat && r.s.session != nil && tools.CanSave(missing),
+		ReadsFrom: t.readsFrom(),
+		Why:       why, Action: t.action(a.Arguments, missing), Details: details(a.Arguments), Warning: t.warning(a.Arguments, missing), Task: r.label,
 	}
 	for _, name := range t.effects {
 		request.Effects = append(request.Effects, actions.ToProto(actions.Action{Effects: []string{name}}).GetEffects()...)
@@ -224,18 +233,61 @@ func (r *run) approve(ctx context.Context, t tool, a actions.Action, missing []t
 		}
 		return ""
 	}
+	if d.GetAllReading() && request.GetReadsFrom() != "" && !a.Repeat {
+		r.approveForRest(t.readingKey(), approver)
+		return ""
+	}
 	if d.GetForRun() && request.GetCanApproveForRun() {
 		if len(missing) > 0 && r.s.session != nil {
 			r.s.session.Grant(missing)
 		}
 		if t.approval {
-			r.sensitive.forRun[t.def.Name] = approver + " (for the rest of the run)"
-			if r.s.session != nil {
-				r.s.session.ApproveTool(t.def.Name, approver+" (for the rest of the conversation)")
-			}
+			r.approveForRest(t.def.Name, approver)
 		}
 	}
 	return ""
+}
+
+// readsFrom returns the service's name when it says the tool only reads, so all its reading may be
+// approved at once; empty for a tool that spends money or writes to people.
+func (t tool) readsFrom() string {
+	if t.server == "" || t.risk != tools.RiskOnlyReads || !t.approval || t.money() || slices.Contains(t.effects, "messages") {
+		return ""
+	}
+	return visible(shown(t.server), maxTitle)
+}
+
+// readingKey names all the reading of the tool's service among the approved tools; no tool has such a name.
+func (t tool) readingKey() string {
+	return "reading from " + t.server
+}
+
+// approvedEarlier returns who approved the tool, or all its service's reading, for the rest of the run
+// or the conversation.
+func (r *run) approvedEarlier(t tool) (string, bool) {
+	keys := []string{t.def.Name}
+	if t.readsFrom() != "" {
+		keys = append(keys, t.readingKey())
+	}
+	for _, key := range keys {
+		if by, ok := r.sensitive.forRun[key]; ok {
+			return by, true
+		}
+		if r.s.session != nil {
+			if by, ok := r.s.session.ToolApproved(key); ok {
+				return by, true
+			}
+		}
+	}
+	return "", false
+}
+
+// approveForRest approves a tool, or all reading of a service, for the rest of the run and conversation.
+func (r *run) approveForRest(key, approver string) {
+	r.sensitive.forRun[key] = approver + " (for the rest of the run)"
+	if r.s.session != nil {
+		r.s.session.ApproveTool(key, approver+" (for the rest of the conversation)")
+	}
 }
 
 // asks writes what the person is asked to allow, in plain words.
@@ -266,6 +318,11 @@ func onlyEveryTime(missing []tools.Need) bool {
 // decline remembers a call the approver said no to, for every agent and crew agent of the run, and with
 // forRun the whole tool.
 func (r *run) decline(tool, hash string, forRun bool) {
+	r.thinkHarder("the person said no")
+	r.refused = true
+	if r.crew == nil {
+		r.s.tasks.Load().pause("the person said no to " + tool)
+	}
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	r.s.declined[tool+"/"+hash] = true
@@ -372,6 +429,10 @@ func (r *run) move(a actions.Action, from actions.Status, c actions.Change) bool
 	case !moved:
 		r.log.Warn("action step skipped: the action had already moved on", "action", a.ID, "tool", a.Tool, "status", string(c.Status))
 	default:
+		if c.Status == actions.Failed {
+			r.log.Warn("action", "action", a.ID, "tool", a.Tool, "status", string(c.Status), "error", clean(c.Error, maxLoggedError))
+			break
+		}
 		r.log.Info("action", "action", a.ID, "tool", a.Tool, "status", string(c.Status), "approver", c.Approver, "reason", c.Reason)
 	}
 	return moved && err == nil
@@ -394,7 +455,7 @@ func summary(name, arguments string) string {
 	}
 	text := name + "(" + strings.Join(parts, ", ") + ")"
 	if len(text) > maxSummary {
-		text = text[:maxSummary] + "…"
+		text = tidy.Cut(text, maxSummary) + "…"
 	}
 	return text
 }
@@ -406,9 +467,5 @@ func number(v float64) string {
 
 // clean trims text from the client to a safe length for the log.
 func clean(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) > n {
-		s = s[:n]
-	}
-	return s
+	return tidy.Cut(strings.TrimSpace(s), n)
 }

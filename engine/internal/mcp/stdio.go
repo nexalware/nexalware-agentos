@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
 )
 
 const (
@@ -241,5 +243,5 @@ func clipText(text string, n int) string {
 	if len(text) <= n {
 		return text
 	}
-	return text[:n] + "…"
+	return tidy.Cut(text, n) + "…"
 }

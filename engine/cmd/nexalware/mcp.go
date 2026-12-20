@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -24,7 +25,7 @@ const mcpUsage = `usage: nexalware agentos mcp <command>
   install -- <start command>   show what a server downloads, ask, then download it and start it once
   sign-in [name]               sign in to a server on the internet in your browser, once
   sign-ins                     list the sign-ins this engine keeps (never their tokens)
-  sign-out <name or url>       remove a sign-in [--user ada] [--all-users]
+  sign-out <name or url>       remove your sign-in [--user ada] [--shared] [--all-users]
 
 Name a server from mcp.json in this folder, or give it here:
   --url https://example.com/mcp [--header "Authorization: Bearer {TOKEN_NAME}"]
@@ -33,7 +34,10 @@ Name a server from mcp.json in this folder, or give it here:
 Signing in to services that do not let apps register themselves, such as GitHub and Slack:
   --app-id GITHUB_APP_ID --app-secret GITHUB_APP_SECRET   (names of variables in .env)
   --permission repo --permission read:org                 (what signing in asks for)
-Other settings: --file mcp.json  --user ada (servers where each user has their own account)
+Whose account: yours (user "me") unless you say
+  --user ada      another user of your app
+  --shared        one account for everyone (each_user_has_own_account=False)
+Other settings: --file mcp.json
 
 Examples:
   nexalware agentos mcp check
@@ -42,6 +46,9 @@ Examples:
   nexalware agentos mcp install -- npx @modelcontextprotocol/server-filesystem ~/notes
   nexalware agentos mcp sign-in --name github --url https://api.githubcopilot.com/mcp/ \
       --app-id GITHUB_APP_ID --app-secret GITHUB_APP_SECRET --permission repo`
+
+// terminalUser is the user the command signs in as, the same as in the examples' Labels(user="me").
+const terminalUser = "me"
 
 // mcpInspectTime is how long inspecting one server may take: starting it, then listing its tools.
 const mcpInspectTime = 2 * time.Minute
@@ -92,9 +99,13 @@ func mcpCommand(args []string) error {
 //
 //	servers: The servers named, or every server in the file when none was named.
 //	user: Whose account, for servers where each user has their own.
+//	asked: The user was named with --user, so keys in .env are not used for them.
+//	shared: One account for everyone.
 type mcpChoice struct {
 	servers []tools.MCPServer
 	user    string
+	asked   bool
+	shared  bool
 }
 
 // chooseServers reads the flags shared by tools and check; all means every server in mcp.json when
@@ -103,7 +114,8 @@ func chooseServers(name string, args []string, all bool) (mcpChoice, error) {
 	flags := flag.NewFlagSet("mcp "+name, flag.ContinueOnError)
 	file := flags.String("file", "mcp.json", "the mcp.json file to read servers from")
 	url := flags.String("url", "", "a server on the internet")
-	user := flags.String("user", "", "whose account, for servers where each user has their own")
+	user := flags.String("user", "", "whose account, for servers where each user has their own; yours when empty")
+	shared := flags.Bool("shared", false, "one account for everyone")
 	serverName := flags.String("name", "server", "a name for the server given with --url or after --")
 	appID := flags.String("app-id", "", "for --url: the variable in .env with the id of your app registered with its sign-in service")
 	appSecret := flags.String("app-secret", "", "for --url: the variable in .env with that app's secret")
@@ -126,7 +138,10 @@ func chooseServers(name string, args []string, all bool) (mcpChoice, error) {
 		named = append(named, flags.Arg(0))
 		args = flags.Args()[1:]
 	}
-	choice := mcpChoice{user: *user}
+	if *user != "" && *shared {
+		return mcpChoice{}, errors.New("give --user or --shared, not both")
+	}
+	choice := mcpChoice{user: cmp.Or(*user, terminalUser), asked: *user != "", shared: *shared}
 	switch {
 	case *url != "" || len(command) > 0:
 		if len(named) > 0 {
@@ -205,13 +220,15 @@ func indexOfServer(servers []tools.MCPServer, name string) int {
 	return -1
 }
 
-// mcpTarget is a server as the engine's InspectMcpServer takes it, in this folder.
-func mcpTarget(s tools.MCPServer, user string) *agentosv1.McpTarget {
+// target is a server as the engine's InspectMcpServer takes it, in this folder. A server with keys in
+// .env uses them, since their owner is at the keyboard.
+func (c mcpChoice) target(s tools.MCPServer) *agentosv1.McpTarget {
 	folder, _ := os.Getwd()
-	return &agentosv1.McpTarget{Name: s.Name, Folder: folder, User: user, Server: &agentosv1.McpServer{
+	shared := c.shared || (!c.asked && s.ReadsKeys())
+	return &agentosv1.McpTarget{Name: s.Name, Folder: folder, User: c.user, Server: &agentosv1.McpServer{
 		StartCommand: s.StartCommand, Url: s.URL, Secrets: s.Secrets, Headers: s.Headers,
 		UseOnlyTheseTools: s.UseOnlyTheseTools, NeverUseTheseTools: s.NeverUseTheseTools, RunWithoutAsking: s.RunWithoutAsking,
-		EachUserHasOwnAccount: s.EachUserHasOwnAccount, DownloadIfMissing: s.DownloadIfMissing, SecondsPerCall: s.SecondsPerCall,
+		OneAccountForEveryone: shared, DownloadIfMissing: s.DownloadIfMissing, SecondsPerCall: s.SecondsPerCall,
 		SignInAppId: s.SignInAppID, SignInAppSecret: s.SignInAppSecret, SignInPermissions: s.SignInPermissions,
 	}}
 }
@@ -229,7 +246,7 @@ func inspect(choice mcpChoice) ([]*agentosv1.InspectMcpServerResponse, error) {
 	var out []*agentosv1.InspectMcpServerResponse
 	for _, s := range choice.servers {
 		callCtx, cancel := context.WithTimeout(ctx, mcpInspectTime)
-		got, err := client.InspectMcpServer(callCtx, &agentosv1.InspectMcpServerRequest{Target: mcpTarget(s, choice.user)})
+		got, err := client.InspectMcpServer(callCtx, &agentosv1.InspectMcpServerRequest{Target: choice.target(s)})
 		cancel()
 		if err != nil {
 			return nil, err
@@ -400,7 +417,7 @@ func mcpSignIn(args []string, out io.Writer) error {
 	defer closeConn()
 	ctx, cancel := context.WithTimeout(ctx, 11*time.Minute)
 	defer cancel()
-	stream, err := client.SignInMcp(ctx, &agentosv1.SignInMcpRequest{Target: mcpTarget(server, choice.user)})
+	stream, err := client.SignInMcp(ctx, &agentosv1.SignInMcpRequest{Target: choice.target(server)})
 	if err != nil {
 		return err
 	}
@@ -452,7 +469,7 @@ func printSignIns(out io.Writer, list []*agentosv1.SignInInfo) {
 	for _, s := range list {
 		user := s.GetUser()
 		if user == "" {
-			user = "(you)"
+			user = "(everyone)"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.GetServer(), user, time.UnixMilli(s.GetSignedInMs()).Format("2006-01-02 15:04"), s.GetUrl())
 	}
@@ -464,6 +481,7 @@ func printSignIns(out io.Writer, list []*agentosv1.SignInInfo) {
 func mcpSignOut(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("mcp sign-out", flag.ContinueOnError)
 	user := flags.String("user", "", "whose sign-in; your own when empty")
+	shared := flags.Bool("shared", false, "the one account everyone shares")
 	all := flags.Bool("all-users", false, "every user's sign-in to the server")
 	var server string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -473,14 +491,18 @@ func mcpSignOut(args []string, out io.Writer) error {
 		return shownError{err}
 	}
 	if server == "" {
-		fail("usage: nexalware agentos mcp sign-out <server name or url> [--user ada] [--all-users]")
+		fail("usage: nexalware agentos mcp sign-out <server name or url> [--user ada] [--shared] [--all-users]")
+	}
+	whose := cmp.Or(*user, terminalUser)
+	if *shared {
+		whose = ""
 	}
 	client, ctx, closeConn, err := connect(engineAddress())
 	if err != nil {
 		return err
 	}
 	defer closeConn()
-	res, err := client.SignOut(ctx, &agentosv1.SignOutRequest{Server: server, User: *user, AllUsers: *all})
+	res, err := client.SignOut(ctx, &agentosv1.SignOutRequest{Server: server, User: whose, AllUsers: *all})
 	if err != nil {
 		return err
 	}

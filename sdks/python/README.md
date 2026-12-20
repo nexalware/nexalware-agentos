@@ -299,6 +299,8 @@ deleted = agent.forget("chat-ada")
 print(f"forgot {deleted} messages")
 ```
 
+In a long conversation, old tool results such as web pages are sent to the model short, so each message costs less. What people and the agent wrote is always sent in full, nothing is deleted, and the agent opens an old result again when it needs it. `Agent(shorten_old_results=False)` sends everything every time.
+
 Messages are kept in `.nexalware/agentos.db` by default. Use Postgres or no memory at all with `[memory]` in `nexalware.toml`.
 
 ### 9. A team of agents
@@ -340,6 +342,7 @@ github = MCP(
     "github",
     url="https://api.githubcopilot.com/mcp/",
     headers={"Authorization": "Bearer {GITHUB_TOKEN}"},
+    each_user_has_own_account=False,   # everyone uses this one key
     run_without_asking=["get_me", "list_commits"],
     never_use_these_tools=["delete_file"],
 )
@@ -351,7 +354,7 @@ agent = Agent(tools=[notes, github], approver=ask_in_terminal)
 print(agent.run("Which of my notes mention the release? Then list this week's commits.").text)
 ```
 
-`{GITHUB_TOKEN}` is read from `.env`, so put `GITHUB_TOKEN=...` there. To let each user sign in with their own account in the browser instead of a token:
+`{GITHUB_TOKEN}` is read from `.env`, so put `GITHUB_TOKEN=...` there. `each_user_has_own_account=False` is needed because normally nobody gets to use your key. To let each user sign in with their own account in the browser instead of a token:
 
 ```python
 import webbrowser
@@ -365,7 +368,7 @@ def show_link(request: SignInRequest) -> None:
     webbrowser.open(request.link)
 
 
-github = MCP("github", url="https://api.githubcopilot.com/mcp/", each_user_has_own_account=True)
+github = MCP("github", url="https://api.githubcopilot.com/mcp/")
 agent = Agent(tools=[github], ask_to_sign_in=show_link)
 print(agent.run("List my open pull requests.", labels=Labels(user="ada")).text)
 ```
@@ -895,7 +898,13 @@ ALWAYS_FINE = {"read_file", "list_folder"}
 def my_approver(request: ApprovalRequest) -> Approval:
     if request.tool in ALWAYS_FINE:
         return Approval(True, approver="rules")
-    print(f"The agent wants to {request.asks or 'use ' + request.tool}: {request.summary}")
+    print(f"Your assistant wants to {request.action}.")
+    if request.why:
+        print(f"Why: {request.why}")
+    for name, value in request.details.items():
+        print(f"{name}: {value}")
+    if request.warning:
+        print(request.warning)
     if request.amount is not None and request.amount > 20:
         return Approval(False, reason="over my $20 limit", approver="rules")
     yes = input("Allow? [y/N] ").strip().lower() == "y"
@@ -1322,6 +1331,30 @@ for crew_agent in run.result().crew_agents:
 - At most `crew_agents` work at once (default 4, at most 16; `crew_agents=0` turns them off). When the agent finishes, any crew agent still working is stopped.
 - Only models that passed the live tests for leading crew agents get them. The default model is one of those; with another model you get a one-time `AgentAdvice` warning instead.
 
+#### Plans for requests with several tasks
+
+For a request such as "check my site, fix it, then email my users", the agent makes a plan. The engine keeps the order, so nothing starts before what it waits for. When a task fails twice or the person says no, the plan pauses and the agent asks them what to do. With `memory=True` the plan is saved, so they can answer later, even after a restart. They can also say they did a task themselves, and the rest carries on.
+
+Show it as a checklist:
+
+```python
+from nexalware_agentos import Agent, toolbox
+
+agent = Agent(tools=[toolbox.web_search, toolbox.web_fetch])
+
+with agent.stream("Find the capital of Kenya, then its population, then write one line with both.", events=True) as run:
+    for event in run:
+        if event.kind == "plan" and event.plan is not None:
+            for task in event.plan.tasks:
+                print(f"[{task.status}] {task.label}")
+            if event.plan.paused:
+                print("Paused:", event.plan.paused)
+        elif event.kind == "done" and event.reply is not None:
+            print(event.reply.text)
+```
+
+Only models that can lead crew agents make plans; a short request may be done without one.
+
 #### Actions that need a yes first
 
 Some tools change the real world: they send money, messages or commands. Mark them, and the agent asks before every call:
@@ -1484,6 +1517,7 @@ github = MCP(
     "github",
     url="https://api.githubcopilot.com/mcp/",
     headers={"Authorization": "Bearer {GITHUB_TOKEN}"},   # GITHUB_TOKEN is read from .env
+    each_user_has_own_account=False,                      # everyone uses this one key
     run_without_asking=["get_me", "list_commits"],
     never_use_these_tools=["delete_file"],
 )
@@ -1500,12 +1534,33 @@ agent.run("Which of my notes mention the release? Then list this week's commits.
 | `headers={"Authorization": "Bearer {NAME_IN_ENV}"}` | Keys for a server on the internet: `{NAME}` is filled in from `.env` |
 | `use_only_these_tools=[...]` | The agent gets only these tools |
 | `never_use_these_tools=[...]` | The agent never gets these; the model does not even see them |
+| `always_show_these_tools=[...]` | The model has these from the start; it finds the others when it needs them |
+| `about="hosts our websites"` | What it is for, in a few words, so the model knows when to look here |
 | `run_without_asking=[...]` | These run without asking. **Every other tool asks first** |
-| `each_user_has_own_account=True` | Each user of your app uses their own account: pass their keys with `agent.run(..., user_secrets={"GITHUB_TOKEN": token})`. They stay in memory for that run only |
+| `each_user_has_own_account=False` | Everyone shares one account, or the keys in your `.env`. Without it, each user of your app uses their own, so nobody ever gets another person's: say who with `labels=Labels(user="ada")`, and they sign in, or pass their keys with `agent.run(..., user_secrets={"GITHUB_TOKEN": token})`, kept in memory for that run only. For a program only you use, `Labels(user="me")` is enough |
 | `download_if_missing=True` | Let `npx`, `uvx` and `docker` download what the command needs. Off by default: nothing downloads unless you allow it |
 | `seconds_per_call=120` | How long one call may take; 60 by default |
 | `sign_in_app_id="..."`, `sign_in_app_secret="..."` | For services that do not let apps register themselves, such as GitHub and Slack: the names in `.env` of the app you registered with them |
 | `sign_in_permissions=[...]` | What signing in asks the person to allow, e.g. `["repo"]` or `["channels:read", "chat:write"]`. Ask only for what your agent needs |
+
+**Many tools.** Some servers offer hundreds of tools. The agent starts with the ones that fit the message and finds others when it needs them, so you change nothing. `Agent(find_tools="when_there_are_many")` does that only past 30 tools or about 15,000 tokens of them, and `"never"` sends every tool at every step.
+
+**Services not connected yet.** Tell the agent what a person could connect, and it says so when a task needs it. You get an event to show a button:
+
+```python
+from nexalware_agentos import Agent, Labels
+
+agent = Agent(can_be_connected={"notion": "pages and notes", "gmail": "email"})
+
+with agent.stream("Save in my Notion notes: buy milk.", labels=Labels(user="ada"), events=True) as run:
+    for event in run:
+        if event.progress == "service_can_be_connected":
+            print(f"[Connect {event.service}] {event.message}")
+        elif event.kind == "done" and event.reply is not None:
+            print(event.reply.text)
+```
+
+Once they connect it, add its `MCP(...)` to the agent for their next message.
 
 The model sees each tool as `<server>__<tool>`, e.g. `github__list_commits`. Before giving a server to an agent you can look at it from your own code, with no agent and no AI cost:
 
@@ -1519,7 +1574,6 @@ github = MCP(
     "github",
     url="https://api.githubcopilot.com/mcp/",
     headers={"Authorization": "Bearer {GITHUB_TOKEN}"},
-    each_user_has_own_account=True,
 )
 
 print(notes.check())                    # [] when ready; else each problem with steps to fix it
@@ -1543,7 +1597,7 @@ def send_link(request: SignInRequest) -> None:        # optional: by default the
     print(f"{request.user}: sign in to {request.server} at {request.site}: {request.link}")
 
 
-github = MCP("github", url="https://api.githubcopilot.com/mcp/", each_user_has_own_account=True)
+github = MCP("github", url="https://api.githubcopilot.com/mcp/")
 agent = Agent(tools=[github], ask_to_sign_in=send_link)
 print(agent.run("List my open pull requests", labels=Labels(user="ada")).text)   # Ada signs in with her account
 ```
@@ -1553,7 +1607,7 @@ print(agent.run("List my open pull requests", labels=Labels(user="ada")).text)  
 - Services list many permissions, often including writing everything. Name only the ones your agent needs with `sign_in_permissions=[...]`; without it, signing in asks for what the server says it needs.
 - Apps on a server set their own return address under `[tools.mcp]` in `nexalware.toml` (`sign_in_return_address = "https://myapp.com/signed-in"`) and pass the address the browser came back to: `finish_sign_in(request.url)`.
 
-`MCP.load("mcp.json")` reads the `mcp.json` file that Claude Desktop, Cursor and VS Code use, so a server's README snippet works as it is: `Agent(tools=[*MCP.load()])`. Keys typed into that file are never used; they are read from `.env` by name.
+`MCP.load("mcp.json")` reads the `mcp.json` file that Claude Desktop, Cursor and VS Code use, so a server's README snippet works as it is: `Agent(tools=[*MCP.load(each_user_has_own_account=False)])`. Keys typed into that file are never used; they are read from `.env` by name, and `False` lets everyone who uses your program use them.
 
 Nothing is downloaded by itself: `npx` runs with `--no`, `uvx` offline and `docker` without pulling. When the program or its package is missing, `check()` and the agent explain how to install it, step by step. Programs get only the variables they need and their own keys, never your other keys. To start the agent somewhere else than your program's folder, e.g. a project it works on, use `Agent(start_in_folder="~/projects/site")`.
 
@@ -1581,6 +1635,8 @@ print(agent.run("Should I take an umbrella in Lagos today?").text)
 | `use_only_these_tools=[...]` | The agent gets only these tools |
 | `never_use_these_tools=[...]` | The agent never gets these |
 | `ask_before_using=[...]` | These ask before every call, on top of what the driver and the owner already make ask |
+| `always_show_these_tools=[...]` | The model has these from the start; it finds the others when it needs them |
+| `about="hosts our websites"` | What it is for, in a few words, so the model knows when to look here |
 
 Each tool says what it touches (files, network, money, messages and so on), so the owner's rules in `nexalware.toml` decide what asks first, and calls that change something go to the action log. Create one with `nexalware agentos driver new weather -kind tool` and check it with `nexalware agentos driver test -kind tool -- ./weather`; the [engine README](../../engine#drivers) shows how.
 

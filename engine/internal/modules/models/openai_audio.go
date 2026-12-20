@@ -3,7 +3,9 @@ package models
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -96,5 +98,31 @@ func (p *OpenAIAudio) Synthesize(ctx context.Context, req SpeechRequest) (Speech
 	if len(audio) == 0 || !strings.HasPrefix(mediaType, "audio/") {
 		return Speech{}, providerError(CodeBadResponse, p.name, "provider returned no audio", 0, nil)
 	}
-	return Speech{Audio: audio, MediaType: mediaType}, nil
+	return Speech{Audio: finishWAV(audio), MediaType: mediaType}, nil
+}
+
+// finishWAV writes the real sizes into a WAV file that was streamed with unknown ones, which some
+// players and browsers refuse; any other audio is returned as it is.
+func finishWAV(audio []byte) []byte {
+	if !isWAV(audio) || len(audio) > math.MaxUint32 {
+		return audio
+	}
+	if binary.LittleEndian.Uint32(audio[4:]) == math.MaxUint32 {
+		binary.LittleEndian.PutUint32(audio[4:], uint32(len(audio)-8))
+	}
+	for at := 12; at+8 <= len(audio); {
+		size := int64(binary.LittleEndian.Uint32(audio[at+4:]))
+		left := int64(len(audio) - at - 8)
+		if string(audio[at:at+4]) == "data" {
+			if size == math.MaxUint32 {
+				binary.LittleEndian.PutUint32(audio[at+4:], uint32(left))
+			}
+			break
+		}
+		if size > left {
+			break
+		}
+		at += 8 + int(size+size%2)
+	}
+	return audio
 }

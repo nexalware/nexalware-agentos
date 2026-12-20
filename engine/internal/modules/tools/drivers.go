@@ -38,11 +38,15 @@ var driverToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 //	UseOnlyTheseTools, NeverUseTheseTools: The driver's own tool names.
 //	AskBeforeUsing: These ask the approver before every call, on top of what the driver and the
 //	  owner already make ask.
+//	AlwaysShowTheseTools: Sent from the start.
+//	About: What the driver is for.
 type DriverChoice struct {
-	Name               string
-	UseOnlyTheseTools  []string
-	NeverUseTheseTools []string
-	AskBeforeUsing     []string
+	Name                 string
+	UseOnlyTheseTools    []string
+	NeverUseTheseTools   []string
+	AskBeforeUsing       []string
+	AlwaysShowTheseTools []string
+	About                string
 }
 
 // callIDKey carries a tool call's stable id in its context.
@@ -139,7 +143,7 @@ func (c DriverChoice) check() error {
 	if !serverName.MatchString(c.Name) {
 		return errors.New("a tool driver's name must be 1-64 letters, digits, - or _")
 	}
-	for _, list := range [][]string{c.UseOnlyTheseTools, c.NeverUseTheseTools, c.AskBeforeUsing} {
+	for _, list := range [][]string{c.UseOnlyTheseTools, c.NeverUseTheseTools, c.AskBeforeUsing, c.AlwaysShowTheseTools} {
 		for i, name := range list {
 			if strings.TrimSpace(name) == "" || slices.Contains(list[:i], name) {
 				return fmt.Errorf("tool names must not be empty or repeated: %q", name)
@@ -173,7 +177,7 @@ func driverTools(choice DriverChoice, listed []*driverv1.DriverTool, client driv
 		setting string
 		names   []string
 	}{{"use_only_these_tools", choice.UseOnlyTheseTools}, {"never_use_these_tools", choice.NeverUseTheseTools},
-		{"ask_before_using", choice.AskBeforeUsing}} {
+		{"ask_before_using", choice.AskBeforeUsing}, {"always_show_these_tools", choice.AlwaysShowTheseTools}} {
 		for _, name := range list.names {
 			if !slices.Contains(names, name) {
 				return nil, fmt.Errorf("%s: the tool driver %q has no tool %q. Its tools are: %s", list.setting, choice.Name, name,
@@ -192,6 +196,10 @@ func driverTools(choice DriverChoice, listed []*driverv1.DriverTool, client driv
 		if strings.TrimSpace(schema) == "" {
 			schema = `{"type":"object"}`
 		}
+		risk := RiskOnlyReads
+		if t.GetChanges() {
+			risk = RiskUnknown
+		}
 		asks := t.GetAsksFirst() || slices.Contains(choice.AskBeforeUsing, t.GetName())
 		out = append(out, Tool{
 			Name:        modelToolName(choice.Name, t.GetName(), taken),
@@ -203,6 +211,12 @@ func driverTools(choice DriverChoice, listed []*driverv1.DriverTool, client driv
 			Asks:        fmt.Sprintf("use %s of the %s tool driver", t.GetName(), choice.Name),
 			Timeout:     time.Duration(t.GetSecondsPerCall() * float64(time.Second)),
 			Run:         driverRun(choice.Name, t.GetName(), client, user),
+			Server:      choice.Name,
+			Original:    t.GetName(),
+			Summary:     t.GetDescription(),
+			ServerAbout: choice.About,
+			AlwaysShow:  slices.Contains(choice.AlwaysShowTheseTools, t.GetName()),
+			Risk:        risk,
 		})
 	}
 	if len(out) == 0 {

@@ -27,14 +27,17 @@ import (
 //	ResourceAtRoot: The server's metadata names the whole site as its resource, as Slack's does.
 //	SendsIssuer: The service sends iss back with the browser (RFC 9207); ForgedIssuer sends a wrong one.
 //	TokenType: The token_type answered; empty means Bearer.
+//	SendsBackUnknownApps: An unknown app's sign-in goes back to the app with invalid_client, as some
+//	services do, instead of stopping on the service's own error page.
 type Server struct {
-	URL            string
-	NoRegistration bool
-	Lifetime       int
-	ResourceAtRoot bool
-	SendsIssuer    bool
-	ForgedIssuer   bool
-	TokenType      string
+	URL                  string
+	NoRegistration       bool
+	SendsBackUnknownApps bool
+	Lifetime             int
+	ResourceAtRoot       bool
+	SendsIssuer          bool
+	ForgedIssuer         bool
+	TokenType            string
 
 	mu        sync.Mutex
 	srv       *httptest.Server
@@ -45,6 +48,7 @@ type Server struct {
 	issued    int
 	renewed   int
 	lastScope string
+	registers int
 }
 
 // grant is a code waiting to be swapped for tokens.
@@ -74,6 +78,24 @@ func (s *Server) AddApp(id, secret string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clients[id] = secret
+}
+
+// Registrations returns how many apps registered themselves.
+func (s *Server) Registrations() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.registers
+}
+
+// ForgetApps forgets every app that registered itself, as a service does when it cleans up.
+func (s *Server) ForgetApps() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, secret := range s.clients {
+		if secret == "" {
+			delete(s.clients, id)
+		}
+	}
 }
 
 // Counts returns how many tokens were issued and how many renewed.
@@ -195,6 +217,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	id := "app-" + random()
 	s.clients[id] = ""
+	s.registers++
 	s.mu.Unlock()
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, map[string]any{"client_id": id})
@@ -206,6 +229,15 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	_, known := s.clients[q.Get("client_id")]
 	s.mu.Unlock()
+	if !known && s.SendsBackUnknownApps && q.Get("redirect_uri") != "" {
+		back, _ := url.Parse(q.Get("redirect_uri"))
+		bq := back.Query()
+		bq.Set("error", "invalid_client")
+		bq.Set("state", q.Get("state"))
+		back.RawQuery = bq.Encode()
+		http.Redirect(w, r, back.String(), http.StatusFound)
+		return
+	}
 	if !known || q.Get("code_challenge_method") != "S256" || q.Get("resource") != s.audience() || q.Get("state") == "" {
 		http.Error(w, "bad sign-in request", http.StatusBadRequest)
 		return

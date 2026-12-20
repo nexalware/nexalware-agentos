@@ -17,7 +17,7 @@ import threading
 import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Generic, Literal, TypeVar, get_type_hints, overload
@@ -28,7 +28,14 @@ from nexalware_agentos._engine import Engine, StreamCall, default_engine, events
 from nexalware_agentos._proto import engine_pb2 as pb
 from nexalware_agentos._schema import ToolDefinitionError, convert, describe, parameters
 from nexalware_agentos.driver import Driver
-from nexalware_agentos.mcp import MCP, SignInAsker, SignInRequest, _sign_in_request, open_in_browser
+from nexalware_agentos.mcp import (
+    MCP,
+    SignInAsker,
+    SignInRequest,
+    _about,
+    _sign_in_request,
+    open_in_browser,
+)
 from nexalware_agentos.models import ImageInput, Labels, Message, Usage, _labels, _message, _usage
 from nexalware_agentos.toolbox import BuiltinTool
 
@@ -43,6 +50,7 @@ __all__ = [
     "ApprovalRequest",
     "AsyncAgentRun",
     "Effect",
+    "FindTools",
     "Tool",
     "ToolContext",
     "ToolDefinitionError",
@@ -52,6 +60,13 @@ __all__ = [
 T = TypeVar("T")
 Effect = Literal["files", "network", "screen", "commands", "money", "messages"]
 _EFFECT_VALUE: dict[str, pb.Effect] = {name: value for value, name in _actions.EFFECTS.items()}
+FindTools = Literal["always", "when_there_are_many", "never"]
+_FIND_TOOLS: dict[str, pb.FindTools] = {
+    "always": pb.FIND_TOOLS_ALWAYS,
+    "when_there_are_many": pb.FIND_TOOLS_WHEN_THERE_ARE_MANY,
+    "never": pb.FIND_TOOLS_NEVER,
+}
+_MAX_CONNECTABLE = 500
 _MAX_APPROVALS = 10
 _DEFAULT_APPROVAL_TIMEOUT = 300
 _MAX_APPROVAL_TIMEOUT = 3600
@@ -80,11 +95,18 @@ _PROGRESS = {
     pb.PROGRESS_KIND_SYSTEM_ASKING: "system_asking",
     pb.PROGRESS_KIND_FILE_CHANGED: "file_changed",
     pb.PROGRESS_KIND_COMMAND_RAN: "command_ran",
+    pb.PROGRESS_KIND_WAITING: "waiting",
+    pb.PROGRESS_KIND_SERVICE_UNAVAILABLE: "service_unavailable",
+    pb.PROGRESS_KIND_WORKING_IN_PARTS: "working_in_parts",
+    pb.PROGRESS_KIND_LOOKING_FOR_TOOLS: "looking_for_tools",
+    pb.PROGRESS_KIND_SERVICE_CAN_BE_CONNECTED: "service_can_be_connected",
 }
 _NOTICES = (
     pb.PROGRESS_KIND_SYSTEM_ASKING,
     pb.PROGRESS_KIND_FILE_CHANGED,
     pb.PROGRESS_KIND_COMMAND_RAN,
+    pb.PROGRESS_KIND_WAITING,
+    pb.PROGRESS_KIND_WORKING_IN_PARTS,
 )
 
 
@@ -314,8 +336,9 @@ def _check_sensitive(
 class ApprovalRequest:
     """A tool call waiting for the approver's answer.
 
-    Show ``summary`` to the person deciding: the engine builds it from the exact arguments,
-    never from the model's words.
+    Show the person ``Your assistant wants to {action}``, then ``why``, ``details`` and
+    ``warning``. ``why`` is the model's own reason and may be wrong, so never show it alone; the
+    engine builds the rest from the exact call, never from the model's words.
 
     Attributes:
         id: The approval's id; also the action's id in the action log.
@@ -335,6 +358,14 @@ class ApprovalRequest:
         agent: The agent whose tool it is: this one, or one it uses as a tool.
         asks: What the person is asked to allow, in plain words, e.g. "change files in
             ~/Videos"; empty for a tool that always asks.
+        why: The model's reason, in one plain sentence; empty when it gave none.
+        action: What will run, e.g. "use Vercel: Request rollback".
+        details: The arguments with readable names; long values are cut here, whole in
+            ``arguments``.
+        warning: What to be careful about; empty for nothing.
+        task: The plan's task it belongs to, in a few words; empty for the agent itself.
+        reads_from: The service, e.g. "Github", when it says this tool only reads;
+            ``all_reading=True`` is then allowed. Empty otherwise.
     """
 
     id: str
@@ -352,6 +383,12 @@ class ApprovalRequest:
     agent: str = ""
     asks: str = ""
     can_approve_always: bool = False
+    why: str = ""
+    action: str = ""
+    details: dict[str, str] = field(default_factory=dict)
+    warning: str = ""
+    task: str = ""
+    reads_from: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,6 +405,8 @@ class Approval:
         always: Approve, and allow what ``asks`` names for this agent in every later task on
             this computer, where the request allows it. The person sees and removes these with
             ``nexalware agentos approvals list`` and ``forget``.
+        all_reading: Approve, and for as long as ``for_run`` would, also approve every tool that the
+            service in ``reads_from`` says only reads.
     """
 
     approved: bool
@@ -376,6 +415,7 @@ class Approval:
     approver: str = ""
     confirm_repeat: bool = False
     always: bool = False
+    all_reading: bool = False
 
 
 Approver = Callable[[ApprovalRequest], "bool | Approval | Awaitable[bool | Approval]"]
@@ -394,7 +434,8 @@ class Notice:
             something in its own window and the agent waits for the answer; ``file_changed``
             when a built-in tool made, changed, moved or deleted a file or folder (``message``
             says which, e.g. "Edited ~/app/main.py"); ``command_ran`` when it started a command
-            (``message`` is the command).
+            (``message`` is the command); ``waiting`` when the AI service is busy
+            and the agent waits (``message`` says why and for how long).
         run_id: The run it is about: the agent's or a crew agent's.
         tool: The tool that was running.
         path: ``file_changed``: the file or folder, from the folder the agent started in when it
@@ -457,11 +498,12 @@ _terminal_lock = threading.Lock()
 def ask_in_terminal(request: ApprovalRequest) -> Approval:
     """Ask the person at the terminal whether a tool may run: an approver ready to use.
 
-    It says what the agent wants to do and the exact call, and offers yes once, yes for the rest
-    of the task (of the conversation, when it has a thread), yes always (typed in full, as it
-    lasts beyond this task), no, and no for the rest of the task. Pressing Enter, or having no
-    terminal, is no. Questions from crew agents working at the same time are asked one after
-    another. After the answer, one line says what it allowed and that the agent carries on.
+    It says what the agent wants to do and why, warns about risks, shows the exact call, and
+    offers yes once, yes for the rest of the task (of the conversation, when it has a thread),
+    yes always (typed in full, as it lasts beyond this task), no, and no for the rest of the
+    task. Pressing Enter, or having no terminal, is no. Questions from crew agents working at
+    the same time are asked one after another. After the answer, one line says what it allowed
+    and that the agent carries on.
 
     Args:
         request: The call waiting for a decision.
@@ -476,6 +518,9 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
     if request.can_approve_for_run:
         same = "the same again" if request.asks else f"every {request.tool} call"
         choices.append(("a", f"yes, and to {same} for the rest of this {_lasts(request)}"))
+    if request.reads_from:
+        reading = f"yes, and to everything that only reads from {request.reads_from}"
+        choices.append(("r", f"{reading} for the rest of this {_lasts(request)}"))
     if request.can_approve_always:
         choices.append(
             (
@@ -492,7 +537,11 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
         """Lay out the question, with long values cut short or in full."""
         return _ask.question(
             tool=request.tool,
-            wants=request.asks or f"use {request.tool}",
+            wants=request.action or request.asks or f"use {request.tool}",
+            why=request.why,
+            warning=request.warning,
+            task=request.task,
+            readable=bool(request.details),
             arguments=request.arguments,
             effects=request.effects,
             repeat=request.repeat,
@@ -520,6 +569,8 @@ def ask_in_terminal(request: ApprovalRequest) -> Approval:
         decision = Approval(True, approver="terminal", confirm_repeat=request.repeat)
     elif answer == "a" and request.can_approve_for_run:
         decision = Approval(True, for_run=True, approver="terminal")
+    elif answer == "r" and request.reads_from:
+        decision = Approval(True, all_reading=True, approver="terminal")
     elif answer == "always" and request.can_approve_always:
         decision = Approval(True, always=True, approver="terminal")
     else:
@@ -550,6 +601,8 @@ def _said(decision: Approval, request: ApprovalRequest, style: _ask.Style) -> st
     if decision.approved:
         if decision.always:
             scope = " always, for this agent on this computer"
+        elif decision.all_reading:
+            scope = f" all reading from {request.reads_from} for the rest of this {_lasts(request)}"
         elif decision.for_run:
             scope = f" for the rest of this {_lasts(request)}"
         else:
@@ -631,29 +684,76 @@ class AgentReply:
 
 
 @dataclass(frozen=True, slots=True)
+class PlanTask:
+    """One task of an agent's plan.
+
+    Attributes:
+        id: The task's number in the plan.
+        label: The task in a few words, for the person.
+        task: The task as the agent wrote it.
+        after: The ids of the tasks it waits for.
+        status: ``waiting``, ``working``, ``done``, ``failed``, ``needs_decision`` (someone must
+            say whether it may start) or ``skipped``. Only the engine sets it.
+        result: What it found or did, once done; shortened when long.
+        why: Why it failed, was skipped or needs a decision.
+    """
+
+    id: int
+    label: str
+    task: str
+    after: tuple[int, ...]
+    status: str
+    result: str = ""
+    why: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """An agent's plan for a request with several tasks, whole, as it stands now.
+
+    Attributes:
+        tasks: Every task, in the agent's order.
+        paused: Why nothing new starts until the person answers; empty while the plan runs.
+    """
+
+    tasks: tuple[PlanTask, ...]
+    paused: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class AgentEvent:
     """One event of a run, from ``stream(..., events=True)``.
 
     Attributes:
-        kind: ``started``, ``text``, ``progress``, ``tool_call``, ``approval``, ``sign_in`` or
-            ``done``.
+        kind: ``started``, ``text``, ``progress``, ``tool_call``, ``approval``, ``sign_in``,
+            ``plan`` (the agent's plan changed; show it as a checklist) or ``done``.
         text: The agent's words, for ``text``.
         progress: What happened, for ``progress``: ``tool_started``, ``tool_finished``,
             ``message_received``, ``message_refused``, ``system_asking`` (the operating system
             may be asking the person something in its own window; show ``message``),
-            ``file_changed``, ``command_ran`` or a ``crew_agent_...`` kind.
+            ``file_changed``, ``command_ran``, ``working_in_parts`` (a result is too big for the
+            app's AI plan at once, so the agent reads it in parts; show ``message``),
+            ``service_unavailable`` (a service the agent
+            needed could not be used; show ``message``), ``waiting`` (the AI service is busy
+            and the agent waits; show ``message``), ``looking_for_tools`` (the agent searches for
+            a tool it needs; show ``message``), ``service_can_be_connected`` (the task needs a
+            service the person has not connected; show ``message`` and a button to connect
+            ``service``) or a ``crew_agent_...`` kind.
         message: Plain words fit for the end user, for ``progress``.
         task: A crew agent's part in a few words, e.g. ``"Nigeria"``, for crew agent progress.
         run_id: The run it is about, for ``progress``: the agent's or a crew agent's.
         tool: The tool's name, for ``tool_call`` and tool progress.
+        service: The service it is about, for ``looking_for_tools`` (empty when all are searched)
+            and ``service_can_be_connected``.
         agent: The agent that asked, for ``tool_call`` and ``approval``.
         arguments: The tool's arguments, for ``tool_call`` and ``approval``.
         approval: What the approver is being asked, for ``approval``.
         sign_in: The server and link a person is asked to sign in with, for ``sign_in``.
         reply: The finished run, for ``done``.
+        plan: The whole plan as it stands now, for ``plan``.
     """
 
-    kind: Literal["started", "text", "progress", "tool_call", "approval", "sign_in", "done"]
+    kind: Literal["started", "text", "progress", "tool_call", "approval", "sign_in", "plan", "done"]
     text: str = ""
     progress: str = ""
     message: str = ""
@@ -665,6 +765,8 @@ class AgentEvent:
     approval: ApprovalRequest | None = None
     sign_in: SignInRequest | None = None
     reply: AgentReply | None = None
+    service: str = ""
+    plan: Plan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -693,6 +795,14 @@ class Agent:
             :meth:`as_tool`, built-in tools from :mod:`nexalware_agentos.toolbox`, such as
             ``toolbox.computer``, MCP servers made with :class:`MCP`, and tool drivers made
             with :class:`Driver`.
+        find_tools: How the model gets the tools of MCP servers and drivers. ``"always"``, the
+            default: it starts with the ones that fit the message and finds others when it needs
+            them, so hundreds of tools stay fast and cheap. ``"when_there_are_many"``: only past
+            30 tools or about 15,000 tokens of them. ``"never"``: every tool at every step.
+        can_be_connected: Services this person could connect but has not, each with what it is
+            for, e.g. ``{"notion": "pages and notes"}``. When a task needs one, the agent says so
+            and you get a ``service_can_be_connected`` event to show a button. Until then they
+            cost nothing. Use the names their MCP servers will have.
         start_in_folder: The folder the agent starts in, and MCP programs run in; the folder
             your program runs in by default. It must exist.
         name: Names the agent in logs and usage records.
@@ -708,6 +818,10 @@ class Agent:
         max_cost_usd: Stop the run before it costs more; models without a price are skipped.
         memory: Remember each conversation: the engine keeps its messages, by ``thread``, in
             the store its owner chose. Runs then need a thread.
+        shorten_old_results: In a long conversation, send only the start of old tool results,
+            such as web pages, so each message costs less. What people and the agent wrote is
+            always sent in full, nothing is deleted, and the agent opens an old result again
+            when it needs it. ``False`` sends everything every time.
         approver: Decides whether a tool with ``approval=True`` may run: a function, or
             ``async`` function, given an :class:`ApprovalRequest` and returning ``True``,
             ``False`` or an :class:`Approval`. Without one, such calls are rejected.
@@ -738,6 +852,8 @@ class Agent:
         *,
         instructions: str = "",
         tools: Sequence[Callable[..., Any] | Tool | AgentTool | BuiltinTool | MCP | Driver] = (),
+        find_tools: FindTools = "always",
+        can_be_connected: Mapping[str, str] | None = None,
         start_in_folder: str | os.PathLike[str] | None = None,
         name: str = "agent",
         crew_agents: int = 4,
@@ -745,6 +861,7 @@ class Agent:
         timeout: float | None = None,
         max_cost_usd: float | None = None,
         memory: bool = False,
+        shorten_old_results: bool = True,
         approver: Approver | None = None,
         approval_timeout: int | None = None,
         notifier: Notifier | None = tell_in_terminal,
@@ -769,6 +886,14 @@ class Agent:
             raise ValueError(
                 f"approval_timeout must be between 1 and {_MAX_APPROVAL_TIMEOUT} seconds"
             )
+        if find_tools not in _FIND_TOOLS:
+            raise ValueError(f"find_tools must be one of {', '.join(map(repr, _FIND_TOOLS))}")
+        self.find_tools = find_tools
+        self.can_be_connected = _connectable(can_be_connected)
+        if self.can_be_connected and find_tools == "never":
+            raise ToolDefinitionError(
+                'can_be_connected needs the agent to find tools; remove find_tools="never"'
+            )
         self.approver = approver
         self.notifier = notifier
         self.ask_to_sign_in = ask_to_sign_in
@@ -776,6 +901,7 @@ class Agent:
         self.name = name
         self.crew_agents = crew_agents
         self.memory = memory
+        self.shorten_old_results = shorten_old_results
         self._advised = False
         self.model = model
         self.instructions = instructions
@@ -1161,6 +1287,12 @@ class Agent:
             instructions=self.instructions,
             crew_agents=self.crew_agents,
             memory=self.memory if memory is None else memory,
+            shorten_old_results=self.shorten_old_results,
+            find_tools=_FIND_TOOLS[self.find_tools],
+            can_be_connected=[
+                pb.ConnectableService(name=service, about=about)
+                for service, about in self.can_be_connected.items()
+            ],
         )
         limits = pb.AgentLimits()
         if self.max_steps is not None:
@@ -1323,6 +1455,8 @@ class AgentRun(Generic[T]):
             return event.text.text
         if kind == "progress":
             p = event.progress
+            if p.for_developer:
+                _log.warning("%s", p.for_developer)
             telling = self._notifier is not None and not self._finished.is_set()
             if p.kind in _NOTICES and telling:
                 notice = Notice(
@@ -1345,6 +1479,7 @@ class AgentRun(Generic[T]):
                 task=p.task,
                 run_id=p.run_id,
                 tool=p.tool,
+                service=p.service,
             )
         if kind == "tool_call":
             call = event.tool_call
@@ -1381,6 +1516,10 @@ class AgentRun(Generic[T]):
             sign_in = _sign_in_request(event.sign_in_required)
             self._notices.submit(self._ask_sign_in, sign_in)
             return AgentEvent("sign_in", sign_in=sign_in) if self._want_events else None
+        if kind == "plan":
+            if not self._want_events:
+                return None
+            return AgentEvent("plan", run_id=event.plan.run_id, plan=_plan(event.plan))
         if kind == "completed":
             self._reply = _reply(event.completed, self.model)
             self._finish()
@@ -1438,6 +1577,7 @@ class AgentRun(Generic[T]):
             approver=decision.approver[:_MAX_TEXT],
             confirm_repeat=decision.confirm_repeat,
             always=decision.always,
+            all_reading=decision.all_reading,
         )
         with self._send_lock:
             if not self._finished.is_set():
@@ -1600,6 +1740,30 @@ class AsyncAgentRun:
         return self._run.text
 
 
+def _connectable(services: Mapping[str, str] | None) -> dict[str, str]:
+    """Check the services a person could connect and return them as a dict."""
+    if services is not None and not isinstance(services, Mapping):
+        raise ToolDefinitionError(
+            "can_be_connected maps each service's name to what it is for,"
+            ' e.g. {"notion": "pages and notes"}'
+        )
+    out: dict[str, str] = {}
+    for name, about in (services or {}).items():
+        if not isinstance(name, str) or not _NAME.match(name):
+            raise ToolDefinitionError(
+                f"can_be_connected: {name!r} must be 1-64 letters, digits, - or _, e.g. 'notion'"
+            )
+        out[name] = _about(f"can_be_connected[{name!r}]", about)
+        if not out[name]:
+            raise ToolDefinitionError(
+                f"can_be_connected: say in a few words what {name!r} is for, e.g."
+                ' {"notion": "pages and notes"}'
+            )
+    if len(out) > _MAX_CONNECTABLE:
+        raise ToolDefinitionError(f"can_be_connected may have at most {_MAX_CONNECTABLE} services")
+    return out
+
+
 def _folder(folder: str | os.PathLike[str] | None) -> str:
     """Return the starting folder as a full path, or empty for the program's own folder."""
     if folder is None:
@@ -1648,6 +1812,31 @@ def _approval_request(a: pb.ApprovalRequired, labels: Labels) -> ApprovalRequest
         agent=a.agent,
         asks=a.asks,
         can_approve_always=a.can_approve_always,
+        why=a.why,
+        action=a.action,
+        details={d.label: d.value for d in a.details},
+        warning=a.warning,
+        task=a.task,
+        reads_from=a.reads_from,
+    )
+
+
+def _plan(p: pb.PlanChanged) -> Plan:
+    """Turn the engine's plan into the one apps see."""
+    return Plan(
+        tasks=tuple(
+            PlanTask(
+                id=t.id,
+                label=t.label,
+                task=t.task,
+                after=tuple(t.after),
+                status=pb.PlanTaskStatus.Name(t.status).removeprefix("PLAN_TASK_STATUS_").lower(),
+                result=t.result,
+                why=t.why,
+            )
+            for t in p.tasks
+        ),
+        paused=p.paused,
     )
 
 
