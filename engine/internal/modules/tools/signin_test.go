@@ -270,3 +270,28 @@ func TestSealedSignInsCannotBeSwappedOrChanged(t *testing.T) {
 		t.Error("a changed sign-in opened")
 	}
 }
+
+func TestWithNoUserTheOwnersSignInIsNeverUsed(t *testing.T) {
+	fake := oauthtest.New(t)
+	m, _ := signInModule(t, nil)
+	var asked atomic.Int32
+	shared := MCPServer{Name: "hub", URL: fake.URL}
+	if _, err := m.BuildMCP(t.Context(), shared, session(t, m, "", person(t, "owner", &asked))); err != nil {
+		t.Fatal(err)
+	}
+	own := shared
+	own.EachUserHasOwnAccount = true
+	made, err := m.BuildMCP(t.Context(), own, session(t, m, "", person(t, "owner", &asked)))
+	var setup *SetupProblem
+	if !errors.As(err, &setup) || len(made) != 0 || asked.Load() != 1 {
+		t.Fatalf("made %d tools, asked %d times, %v", len(made), asked.Load(), err)
+	}
+	for _, fix := range []string{`labels=Labels(user="me")`, `hub.for_user("me")`, "each_user_has_own_account=False"} {
+		if !strings.Contains(setup.Details, fix) {
+			t.Errorf("the developer is not told about %s: %s", fix, setup.Details)
+		}
+	}
+	if strings.Contains(setup.ForPerson, "_") || strings.Contains(setup.ForPerson, "Labels") {
+		t.Errorf("the person is shown code: %s", setup.ForPerson)
+	}
+}

@@ -39,9 +39,10 @@ func MCPServerFrom(name string, m *agentosv1.McpServer) MCPServer {
 	return MCPServer{
 		Name: name, StartCommand: m.GetStartCommand(), URL: m.GetUrl(), Secrets: m.GetSecrets(), Headers: m.GetHeaders(),
 		UseOnlyTheseTools: m.GetUseOnlyTheseTools(), NeverUseTheseTools: m.GetNeverUseTheseTools(),
-		RunWithoutAsking: m.GetRunWithoutAsking(), EachUserHasOwnAccount: m.GetEachUserHasOwnAccount(),
+		RunWithoutAsking: m.GetRunWithoutAsking(), EachUserHasOwnAccount: !m.GetOneAccountForEveryone(),
 		DownloadIfMissing: m.GetDownloadIfMissing(), SecondsPerCall: m.GetSecondsPerCall(),
 		SignInAppID: m.GetSignInAppId(), SignInAppSecret: m.GetSignInAppSecret(), SignInPermissions: m.GetSignInPermissions(),
+		About: m.GetAbout(), AlwaysShowTheseTools: m.GetAlwaysShowTheseTools(),
 	}
 }
 
@@ -106,6 +107,9 @@ func (r *mcpRPC) InspectMcpServer(ctx context.Context, req *agentosv1.InspectMcp
 	var need *SignInNeeded
 	if errors.As(err, &need) {
 		out.SignInNeeded = err.Error()
+		if blocked := r.module.CanSignIn(ctx, need); blocked != nil {
+			out.Problems = []string{blocked.Error()}
+		}
 		return out, nil
 	}
 	if err != nil {

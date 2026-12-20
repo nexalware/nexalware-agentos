@@ -63,7 +63,7 @@ func readPage(body []byte, base *url.URL) page {
 		token := z.Next()
 		switch token {
 		case html.ErrorToken:
-			p.title, p.text = strings.TrimSpace(collapse(title.String())), tidy(text.String())
+			p.title, p.text = strings.TrimSpace(collapse(title.String())), tidyPage(text.String())
 			return p
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
@@ -216,8 +216,8 @@ func collapse(s string) string {
 	return out
 }
 
-// tidy trims each line, closes up spaces and keeps at most one empty line between blocks; code is kept as it is.
-func tidy(s string) string {
+// tidyPage trims each line, closes up spaces and keeps at most one empty line between blocks; code is kept as it is.
+func tidyPage(s string) string {
 	var out []string
 	empty, code := 0, false
 	for _, line := range strings.Split(s, "\n") {

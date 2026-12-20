@@ -17,7 +17,7 @@ import grpc
 from google.protobuf.message import Message
 
 from nexalware_agentos._proto import engine_pb2 as pb
-from nexalware_agentos.errors import EngineUnavailableError, from_rpc
+from nexalware_agentos.errors import EngineUnavailableError, engine_unavailable, from_rpc
 
 PROTOCOL_VERSION = "v1"
 DEFAULT_ADDRESS = "unix:.nexalware/engine.sock"
@@ -55,11 +55,10 @@ def binary(name: str) -> str:
         return str(bundled)
     found = shutil.which(exe)
     if found is None:
-        raise EngineUnavailableError(
+        raise engine_unavailable(
+            "engine_missing",
             f"{exe} is not bundled for this platform and not on PATH; "
             "install a platform wheel of nexalware-agentos",
-            "engine_missing",
-            "UNAVAILABLE",
         )
     return found
 
@@ -163,7 +162,7 @@ class Engine:
             if self._ready:
                 return
             try:
-                running = self._hello().engine_version
+                running = self._hello(will_start=self._may_start).engine_version
             except EngineUnavailableError:
                 if not self._may_start:
                     raise
@@ -182,7 +181,7 @@ class Engine:
         self._channel = self._open_channel()
         self._hello()
 
-    def _hello(self) -> pb.HelloResponse:
+    def _hello(self, *, will_start: bool = False) -> pb.HelloResponse:
         """Check that the engine speaks this SDK's protocol."""
         request = pb.HelloRequest(
             sdk="python", sdk_version=sdk_version(), protocol_versions=[PROTOCOL_VERSION]
@@ -195,7 +194,7 @@ class Engine:
         try:
             response: pb.HelloResponse = rpc(request, timeout=3, metadata=self._metadata)
         except grpc.RpcError as error:
-            raise from_rpc(error) from None
+            raise from_rpc(error, will_start=will_start) from None
         return response
 
     def _start(self) -> None:
@@ -208,10 +207,9 @@ class Engine:
             [binary("nexalware"), "agentos", *args], capture_output=True, text=True, check=False
         )
         if result.returncode != 0:
-            raise EngineUnavailableError(
-                f"could not {' '.join(args[:2])}: " + (result.stderr or result.stdout).strip(),
+            raise engine_unavailable(
                 "engine_start_failed",
-                "UNAVAILABLE",
+                f"could not {' '.join(args[:2])}: " + (result.stderr or result.stdout).strip(),
             )
 
 

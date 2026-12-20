@@ -70,13 +70,19 @@ def test_list_models_marks_unconfigured_providers(engine: Engine) -> None:
     assert not any(m.usable for m in listed if m.model.startswith("anthropic/"))
 
 
-def test_explicit_address_is_never_started() -> None:
+def test_explicit_address_is_never_started(caplog: pytest.LogCaptureFixture) -> None:
     remote = Engine(address="tcp:127.0.0.1:1")
 
     with pytest.raises(NexalwareError) as raised:
         models.list_models(engine=remote)
 
     assert raised.value.code == "engine_unavailable"
+    assert str(raised.value).startswith(
+        "I can't work right now because part of this app isn't running."
+    )
+    assert "127.0.0.1" not in str(raised.value)
+    assert "nexalware agentos engine status" in raised.value.for_developer
+    assert raised.value.for_developer in caplog.text
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (64).to_bytes(4, "big") * 2 + bytes(5)

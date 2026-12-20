@@ -59,10 +59,11 @@ That's a working agent that can use your terminal and files, in a sandbox, askin
 | **Models** | One API for OpenAI, Anthropic, Groq, Ollama and any OpenAI-compatible server; quality levels; automatic fallback; streaming |
 | **Voice and images** | Speech to text, text to speech with your own fallback voices, and models that look at pictures or the screen |
 | **Agents** | Your functions as tools, limits on steps, time and cost, memory per conversation, teams and crew agents |
+| **Plans** | A request with several tasks becomes a plan: tasks run at the same time where they can, and it pauses to ask when one fails or you say no |
 | **Built-in tools** | `toolbox.computer`: terminal, files, screen, clipboard, web search and reading, mouse and keyboard |
 | **Approvals and action log** | Tools that ask a person first, amount limits, and a log of every sensitive call and how it ended |
 | **Sandbox** | Commands change only approved folders and stay off the internet until allowed: macOS's own sandbox, bubblewrap on Linux |
-| **MCP servers** | Any MCP server in one line, with signing in to accounts and every tool asking first by default |
+| **MCP servers** | Any MCP server in one line, with signing in to accounts and every tool asking first by default. Agents find the right tool among hundreds |
 | **Drivers** | Add models and tools written in any language |
 | **Runs anywhere** | One small program with no Docker, database or server to set up: macOS, Linux and Windows, down to a Raspberry Pi |
 

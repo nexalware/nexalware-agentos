@@ -90,7 +90,7 @@ def test_speak_sends_the_first_preferred_voice(engine: Engine) -> None:
     assert spoken.voice == "alloy"
 
 
-def test_rate_limit_says_how_long_to_wait(engine: Engine) -> None:
+def test_rate_limit_says_how_long_to_wait(engine: Engine, caplog: pytest.LogCaptureFixture) -> None:
     with pytest.raises(NexalwareError) as first:
         audio.speak("slow down", model="fake/tts", voice="alloy", engine=engine)
     with pytest.raises(NexalwareError) as paused:
@@ -100,6 +100,13 @@ def test_rate_limit_says_how_long_to_wait(engine: Engine) -> None:
         assert raised.value.code == "upstream_rate_limited"
         assert raised.value.retry_after is not None and 20 < raised.value.retry_after <= 30
         assert "try again in" in str(raised.value)
+    assert str(paused.value) == (
+        "The AI service this app uses is busy right now, so I had to stop. "
+        "Please try again in about a minute."
+    )
+    assert "fake/tts" not in str(paused.value)
+    assert "tts reached your fake plan's limit" in paused.value.for_developer
+    assert paused.value.for_developer in caplog.text
 
 
 def test_list_voices_names_each_model_and_its_default(engine: Engine) -> None:

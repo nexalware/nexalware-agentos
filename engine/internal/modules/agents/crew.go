@@ -20,19 +20,22 @@ const (
 	nextResult      = "next_result"
 	listCrewAgents  = "list_crew_agents"
 	cancelCrewAgent = "cancel_crew_agent"
+	makePlan        = "make_plan"
+	decidePlan      = "decide_plan"
 )
 
 // Bounds of a team of crew agents.
 const (
-	maxCrewAgentsPerRun = 32
+	maxCrewAgentsPerRun = 48
 	defaultWait         = 60 * time.Second
 	maxWait             = 300 * time.Second
 	maxLabel            = 60
 )
 
 // leadNote is added to the instructions of an agent that may start crew agents.
-const leadNote = "You lead a crew: you can split big tasks among crew agents that work at the same time. Do small " +
-	"requests yourself. For a big task, such as building a project, writing several files or researching several " +
+const leadNote = "You lead a crew that works at the same time. Do a request with one small task yourself. When a request has " +
+	"several tasks, or must be done in an order, call make_plan first: the engine keeps the order, starts each task and " +
+	"tells you the results through next_result. For one big task, such as building a project, writing several files or researching several " +
 	"things, first tell the user your plan in a few short lines, then use start_crew_agent for the parts that can be " +
 	"done on their own, and do the part that joins them up yourself. Each crew agent sees only the task you give it, " +
 	"so write each task in full: what to make, where, and how it fits with the rest. When crew agents change files, give " +
@@ -63,6 +66,21 @@ func crewAgentTools() ([]models.ToolDef, map[string]tool) {
 			`{"type":"object","properties":{"wait_seconds":{"type":"number","minimum":1,"maximum":300,"description":"How long to wait; 60 when left out."}},"additionalProperties":false}`},
 		{listCrewAgents, "Lists your crew agents and how each is doing: queued, running, done, failed or cancelled.",
 			`{"type":"object","properties":{},"additionalProperties":false}`},
+		{makePlan, "Use this first when the request has more than one task. Saves the plan and starts every task that waits for nothing, " +
+			"each done by a crew agent, so never do a plan's task yourself; then call next_result until every task is finished. Call it again to change tasks that have not started.",
+			`{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{` +
+				`"id":{"type":"integer","minimum":1},` +
+				`"label":{"type":"string","maxLength":60,"description":"The task in a few words for the person, e.g. Fix the website."},` +
+				`"task":{"type":"string","minLength":1,"description":"The whole task, with every detail the crew agent needs; it sees nothing else."},` +
+				`"after":{"type":"array","items":{"type":"integer"},"description":"Ids of the tasks that must be done first. When unsure, wait."},` +
+				`"only_if":{"type":"string","maxLength":300,"description":"A condition on earlier results; you decide whether it holds before the task starts."}},` +
+				`"required":["id","label","task"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}`},
+		{decidePlan, "Decides about a plan: start, retry or skip one task, or continue or stop the whole plan. Use done when the person says they did " +
+			"a task themselves, so the tasks after it can start. After a pause, ask the person first; it works only once they answered.",
+			`{"type":"object","properties":{"choice":{"type":"string","enum":["start","retry","skip","done","continue","stop"]},` +
+				`"task":{"type":"integer","description":"The task's id, for start, retry, skip and done."},` +
+				`"note":{"type":"string","maxLength":1000,"description":"What to do differently, e.g. the person's own words."}},` +
+				`"required":["choice"],"additionalProperties":false}`},
 		{cancelCrewAgent, "Stops a crew agent whose part is no longer needed.",
 			`{"type":"object","properties":{"id":{"type":"string","minLength":1}},"required":["id"],"additionalProperties":false}`},
 	}
@@ -104,6 +122,7 @@ const (
 //
 //	collected: The agent has read its answer with next_result.
 //	stopped: The agent or the end of the run cancelled it.
+//	task: The plan's task it does; 0 for none.
 type crewAgent struct {
 	id        string
 	label     string
@@ -116,6 +135,7 @@ type crewAgent struct {
 	seconds   float64
 	collected bool
 	stopped   bool
+	task      int
 }
 
 // team is the crew agents of one run; only the run's own agent leads one.
@@ -126,6 +146,8 @@ type crewAgent struct {
 //	slots: Holds a token for each crew agent working now.
 //	finished: Crew agents whose answers the agent has not read yet, in the order they ended.
 //	poke: Wakes next_result when the user sends a message.
+//	closed: The run is ending, so nothing new starts.
+//	narrowed, owed: Slots given up because the AI service is busy, and how many of those are still in use.
 type team struct {
 	size       int
 	slots      chan struct{}
@@ -135,6 +157,9 @@ type team struct {
 	crewAgents []*crewAgent
 	finished   []*crewAgent
 	arrived    chan struct{}
+	closed     bool
+	narrowed   int
+	owed       int
 }
 
 // newTeam returns an empty team of at most size crew agents at once.
@@ -154,23 +179,58 @@ func (r *run) formTeam(limit int) {
 	}
 }
 
-// toolDefs returns the tools offered to the model: the agent's own, then the crew agent tools when it leads.
+// toolDefs returns the tools offered to the model, loaded tools last.
 func (r *run) toolDefs() []models.ToolDef {
-	if r.team == nil {
-		return r.spec.defs
+	defs := r.askWhy(r.sentDefs())
+	if len(r.stash) > 0 {
+		defs = append(slices.Clip(defs), readMoreDef)
 	}
-	return append(slices.Clip(r.spec.defs), crewAgentDefs...)
+	if r.readsOld(readOldName) {
+		defs = append(slices.Clip(defs), readOldDef)
+	}
+	return defs
 }
 
-// instructions returns the system instructions: the developer's, then how to lead crew agents.
+// sentDefs returns the tools sent before any engine tool for reading results in parts.
+func (r *run) sentDefs() []models.ToolDef {
+	if !r.spec.findTools {
+		if r.team == nil {
+			return r.spec.defs
+		}
+		return append(slices.Clip(r.spec.defs), crewAgentDefs...)
+	}
+	defs := make([]models.ToolDef, 0, len(r.spec.defs))
+	for _, def := range r.spec.defs {
+		if !r.spec.tools[def.Name].heldBack() {
+			defs = append(defs, def)
+		}
+	}
+	defs = append(defs, findToolsDef)
+	if r.team != nil {
+		defs = append(defs, crewAgentDefs...)
+	}
+	for _, name := range slices.Concat(r.ready, r.loaded) {
+		defs = append(defs, r.spec.tools[name].def)
+	}
+	return defs
+}
+
+// instructions returns the system instructions: the developer's, the services note, how to lead.
 func (r *run) instructions() string {
-	if r.team == nil {
-		return r.spec.instructions
+	var parts []string
+	if strings.TrimSpace(r.spec.instructions) != "" {
+		parts = append(parts, r.spec.instructions)
 	}
-	if strings.TrimSpace(r.spec.instructions) == "" {
-		return leadNote
+	if note := r.servicesNote(); note != "" {
+		parts = append(parts, note)
 	}
-	return r.spec.instructions + "\n\n" + leadNote
+	if r.team != nil {
+		parts = append(parts, leadNote)
+	}
+	if r.team != nil && r.planNote != "" {
+		parts = append(parts, r.planNote)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // crewAgentTool runs one call of a built-in crew agent tool.
@@ -186,6 +246,10 @@ func (r *run) crewAgentTool(ctx context.Context, c models.ToolCall, arguments st
 		out = r.team.list()
 	case cancelCrewAgent:
 		out, err = r.cancelCrewAgent(ctx, arguments)
+	case makePlan:
+		out, err = r.makePlan(ctx, arguments)
+	case decidePlan:
+		out, err = r.decidePlan(ctx, arguments)
 	}
 	if err != nil {
 		return toolError(c, err.Error())
@@ -205,6 +269,9 @@ func (r *run) startCrewAgent(ctx context.Context, arguments string) (any, error)
 	if err := json.Unmarshal([]byte(arguments), &in); err != nil {
 		return nil, errors.New("the arguments could not be read")
 	}
+	if why := r.s.tasks.Load().blocked(); why != "" {
+		return nil, errors.New(why)
+	}
 	if why := r.cannotStart(); why != "" {
 		return nil, errors.New(why)
 	}
@@ -216,22 +283,36 @@ func (r *run) startCrewAgent(ctx context.Context, arguments string) (any, error)
 	if label == "" {
 		label = in.Task
 	}
-	label = clean(strings.Join(strings.Fields(label), " "), maxLabel)
+	h, err := r.hire(ctx, sp, clean(strings.Join(strings.Fields(label), " "), maxLabel), in.Task, 0)
+	if err != nil {
+		return nil, err
+	}
+	r.takeLead()
+	return map[string]string{"id": h.id, "label": h.label, "status": string(queued)}, nil
+}
+
+// hire starts one crew agent on a task; number is its place in the plan, or 0.
+func (r *run) hire(ctx context.Context, sp spec, label, task string, number int) (*crewAgent, error) {
 	t := r.team
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil, errors.New("the run is ending, so nothing new starts")
+	}
 	if len(t.crewAgents) >= maxCrewAgentsPerRun {
 		t.mu.Unlock()
 		return nil, fmt.Errorf("this run already started %d crew agents, the most allowed; finish with what you have", maxCrewAgentsPerRun)
 	}
 	hctx, cancel := context.WithCancel(ctx)
-	h := &crewAgent{id: fmt.Sprintf("h%d", len(t.crewAgents)+1), label: label, run: r.crewAgentRun(sp), cancel: cancel, status: queued}
+	h := &crewAgent{id: fmt.Sprintf("h%d", len(t.crewAgents)+1), label: label, run: r.crewAgentRun(sp), cancel: cancel, status: queued, task: number}
+	h.run.label = label
 	t.crewAgents = append(t.crewAgents, h)
 	t.wg.Add(1)
 	t.mu.Unlock()
 	r.crewAgentProgress(ctx, h, agentosv1.ProgressKind_PROGRESS_KIND_CREW_AGENT_STARTED, "Started a crew agent: "+label)
 	h.run.log.Info("crew agent started", "crew_agent", h.id, "model", sp.model, "tools", len(sp.tools))
-	go r.work(hctx, h, in.Task)
-	return map[string]string{"id": h.id, "label": label, "status": string(queued)}, nil
+	go r.work(hctx, h, task)
+	return h, nil
 }
 
 // cannotStart says why no crew agent can start now, or "" when one can: the model now answering must
@@ -243,6 +324,11 @@ func (r *run) cannotStart() string {
 	if model != "" && !leads(model, r.service.Router()) {
 		return "crew agents are not available with the model answering now; do the rest of the work yourself"
 	}
+	return r.tooLate()
+}
+
+// tooLate says why too little time or budget is left to start a crew agent, or "".
+func (r *run) tooLate() string {
 	if r.clock.left() < r.spec.timeout*30/100 {
 		return "too little time is left to start a crew agent; finish with what you have"
 	}
@@ -273,6 +359,7 @@ func (r *run) crewAgentSpec(names []string, tier string) (spec, error) {
 			if _, dup := sp.tools[name]; dup {
 				continue
 			}
+			t.alwaysShow = true
 			sp.tools[name] = t
 			sp.defs = append(sp.defs, t.def)
 		}
@@ -312,6 +399,7 @@ func (r *run) crewAgentModel(tier models.Tier) (string, error) {
 func (r *run) crewAgentRun(sp spec) *run {
 	h := r.child(sp)
 	h.sensitive = r.sensitive
+	h.crew = r.team
 	h.log = r.s.base.With("run", h.id, "agent", sp.name, "parent_run", r.id, "crew_agent", true)
 	return h
 }
@@ -326,7 +414,7 @@ func (r *run) work(ctx context.Context, h *crewAgent, task string) {
 		r.end(h, cancelled, "", "it was stopped before it started", "")
 		return
 	}
-	defer func() { <-t.slots }()
+	defer t.leaveSlot()
 	t.mu.Lock()
 	if h.stopped {
 		t.mu.Unlock()
@@ -335,10 +423,20 @@ func (r *run) work(ctx context.Context, h *crewAgent, task string) {
 	}
 	h.status, h.started = running, time.Now()
 	t.mu.Unlock()
+	whole := ctx
+	if h.task > 0 {
+		h.run.clock = r.clock.child(r.spec.timeout * 60 / 100)
+		timed, stop := context.WithCancelCause(ctx)
+		defer stop(nil)
+		go h.run.clock.watch(timed, stop)
+		ctx = timed
+	}
 	result, err := h.run.execute(ctx, models.Message{Role: models.RoleUser, Parts: []models.Part{{Text: task}}})
 	switch {
 	case err == nil:
 		r.end(h, done, result.GetText(), "", "")
+	case whole.Err() == nil && h.task > 0 && (errors.Is(context.Cause(ctx), errTimedOut) || errors.Is(err, errTimedOut)):
+		r.end(h, failed, "", "it took too long and was stopped", string(models.CodeTimeout))
 	case ctx.Err() != nil && r.stoppedCrewAgent(h):
 		r.end(h, cancelled, "", "it was stopped", "")
 	default:
@@ -357,12 +455,13 @@ func (r *run) stoppedCrewAgent(h *crewAgent) bool {
 // words, and hands its answer to next_result.
 func (r *run) end(h *crewAgent, status crewAgentStatus, answer, why, code string) {
 	t := r.team
+	again := r.taskEnded(h, &status, &answer, &why, code)
 	t.mu.Lock()
 	h.status, h.answer, h.why = status, answer, why
 	if !h.started.IsZero() {
 		h.seconds = time.Since(h.started).Seconds()
 	}
-	if status != cancelled {
+	if status != cancelled && !again {
 		t.finished = append(t.finished, h)
 	}
 	t.mu.Unlock()
@@ -371,6 +470,9 @@ func (r *run) end(h *crewAgent, status crewAgentStatus, answer, why, code string
 	default:
 	}
 	r.adopt(h.run.ended(kindCrewAgent, string(status), code, false))
+	if again {
+		return
+	}
 	ctx := context.Background()
 	switch status {
 	case done:
@@ -417,10 +519,13 @@ func (r *run) nextResult(ctx context.Context, arguments string) (any, error) {
 			t.finished = t.finished[1:]
 			h.collected = true
 			t.mu.Unlock()
-			return answerOf(h), nil
+			return r.withPlan(answerOf(h)), nil
 		}
 		working := t.working()
 		t.mu.Unlock()
+		if len(working) == 0 && r.s.tasks.Load().running() {
+			return r.withPlan(map[string]any{}), nil
+		}
 		if len(working) == 0 {
 			return nil, errors.New("no crew agent is working and every answer has been collected")
 		}
@@ -438,14 +543,40 @@ func (r *run) nextResult(ctx context.Context, arguments string) (any, error) {
 }
 
 // answerOf is what next_result reports for a crew agent that ended.
-func answerOf(h *crewAgent) map[string]string {
-	out := map[string]string{"id": h.id, "label": h.label, "status": string(h.status)}
+func answerOf(h *crewAgent) map[string]any {
+	out := map[string]any{"id": h.id, "label": h.label, "status": string(h.status)}
 	if h.status == done {
 		out["answer"] = h.answer
 	} else {
 		out["error"] = "the crew agent could not finish: " + h.why
 	}
 	return out
+}
+
+// leaveSlot lets the next crew agent work, unless the AI service is busy and fewer should work at once.
+func (t *team) leaveSlot() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.owed > 0 {
+		t.owed--
+		return
+	}
+	<-t.slots
+}
+
+// narrow lets one crew agent fewer work at once for the rest of the run, never fewer than one.
+func (t *team) narrow() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.size-t.narrowed <= 1 {
+		return false
+	}
+	t.narrowed++
+	t.owed++
+	return true
 }
 
 // working names the crew agents still queued or running; the caller holds the lock.
@@ -514,6 +645,7 @@ func (r *run) endTeam() []*agentosv1.CrewAgentSummary {
 		return nil
 	}
 	t.mu.Lock()
+	t.closed = true
 	for _, h := range t.crewAgents {
 		if h.status == queued || h.status == running {
 			h.stopped = true

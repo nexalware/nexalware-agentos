@@ -134,6 +134,11 @@ func (m *Module) SetDataDir(dir string) {
 	m.dataDir = dir
 }
 
+// EngineFolder returns the engine's own folder.
+func (m *Module) EngineFolder() string {
+	return m.dataDir
+}
+
 // SetScratch sets the folders where agents may change anything without asking; by default the
 // computer's temporary folders. Tests that run in temporary folders set none.
 func (m *Module) SetScratch(folders ...string) {

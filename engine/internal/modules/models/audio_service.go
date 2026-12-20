@@ -129,7 +129,7 @@ func (s *Service) Speak(ctx context.Context, in SpeakInput) (SpeakResult, error)
 	wanted = cfg.router.expandNamed(wanted)
 	thread := in.Labels.Thread
 	kept, keeping := VoiceChoice{}, false
-	if thread != "" && in.Model == "" {
+	if thread != "" && orDefault(in.Model, SpeechAlias) == SpeechAlias {
 		if c, ok := s.sticky.get(thread); ok && (len(wanted) == 0 || wants(wanted, c)) {
 			kept, keeping = c, true
 			wanted = append([]VoiceChoice{c}, wanted...)
@@ -146,6 +146,9 @@ func (s *Service) Speak(ctx context.Context, in SpeakInput) (SpeakResult, error)
 		speech, err := route.Provider.(Synthesizer).Synthesize(actx, SpeechRequest{
 			Model: route.Native, Text: in.Text, Voice: voices[route.Model], Format: in.Format,
 		})
+		if err == nil && onlyClicks(speech.Audio) {
+			err = brokenSpeech(route)
+		}
 		s.recordCall(id, "speech", position, route, in.Labels, started, outcomeOf(ctx, err),
 			"voice", voices[route.Model], "input_characters", characters)
 		return speech, err

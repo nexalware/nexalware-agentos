@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 
-from nexalware_agentos import Agent, AgentEvent, CrewAgentSummary, Labels
+from nexalware_agentos import Agent, AgentEvent, CrewAgentSummary, Labels, Plan, PlanTask
 from nexalware_agentos._proto import engine_pb2 as pb
 from nexalware_agentos.agents import AgentRun, _reply
 
@@ -72,6 +72,30 @@ def test_crew_agent_progress_says_which_part() -> None:
         task="Nigeria",
         run_id="run_h1",
     )
+
+
+def test_a_plan_is_shown_as_it_stands() -> None:
+    run: AgentRun[AgentEvent] = AgentRun(
+        Agent(MODEL), mock.MagicMock(), queue.Queue(), True, Labels(), None
+    )
+    changed = pb.PlanChanged(
+        run_id="run_lead",
+        paused="the person said no",
+        tasks=[
+            pb.PlanTask(id=1, label="Site", task="Check", status=pb.PLAN_TASK_STATUS_DONE),
+            pb.PlanTask(
+                id=2, label="Fix", after=[1], status=pb.PLAN_TASK_STATUS_NEEDS_DECISION, why="ask"
+            ),
+        ],
+    )
+    event = run._handle(pb.AgentEvent(plan=changed))
+    run._pool.shutdown(wait=True)
+    tasks = (
+        PlanTask(1, "Site", "Check", (), "done"),
+        PlanTask(2, "Fix", "", (1,), "needs_decision", why="ask"),
+    )
+    plan = Plan(tasks, paused="the person said no")
+    assert event == AgentEvent("plan", run_id="run_lead", plan=plan)
 
 
 def test_a_reply_without_crew_agents_has_none(engine: object) -> None:

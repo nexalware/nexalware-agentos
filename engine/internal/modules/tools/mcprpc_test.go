@@ -17,7 +17,7 @@ import (
 func fakeTarget(t *testing.T, change func(*agentosv1.McpServer)) *agentosv1.McpTarget {
 	t.Helper()
 	f := fakeServer(t)
-	server := &agentosv1.McpServer{StartCommand: f.StartCommand, Secrets: f.Secrets}
+	server := &agentosv1.McpServer{StartCommand: f.StartCommand, Secrets: f.Secrets, OneAccountForEveryone: true}
 	if change != nil {
 		change(server)
 	}
@@ -139,5 +139,14 @@ func TestCallingAToolFromCode(t *testing.T) {
 		if got, code := reason(err); got != c.reason || code != c.code {
 			t.Errorf("%s %s: %v", c.tool, c.arguments, err)
 		}
+	}
+}
+
+func TestEachUserHasTheirOwnAccountUnlessTheDeveloperSaysNo(t *testing.T) {
+	if !MCPServerFrom("hub", &agentosv1.McpServer{}).EachUserHasOwnAccount {
+		t.Error("everyone shares one account by default")
+	}
+	if MCPServerFrom("hub", &agentosv1.McpServer{OneAccountForEveryone: true}).EachUserHasOwnAccount {
+		t.Error("the developer's choice to share was not followed")
 	}
 }

@@ -77,6 +77,7 @@ skip_provider_for_seconds = 30           # and for how long
 fallback_models = []                     # empty: the catalog chooses
 catalog = ""                             # empty: the built-in catalog
 download_missing_ollama_models = false   # true: the engine downloads missing catalog Ollama models itself
+most_per_million_output_tokens = 25      # US dollars; dearer models are used only when your code names them
 
 [models.providers.groq]                  # built-in kinds: openai, groq, anthropic, ollama
 api_key_env = "GROQ_API_KEY"
@@ -85,6 +86,9 @@ api_key_env = "GROQ_API_KEY"
 kind = "openai_compatible"
 base_url = "https://llm.acme.internal/v1"
 api_key_env = "ACME_VLLM_KEY"
+
+[agents]
+keep_most_used_tools_ready = true        # keep each service's most-used tools ready, so agents search less
 ```
 
 Keys are read only from the environment, or from the file named by `<NAME>_FILE`, never from `nexalware.toml`. A key is never sent over plain HTTP except to this machine.
@@ -99,7 +103,7 @@ agents_can_only_use = ["~/projects"]                      # agents never read or
 
 [tools.mcp]
 allowed = true                                            # false turns MCP servers off on this machine
-sign_in_return_address = ""                               # where the browser comes back after signing in; empty: http://127.0.0.1:47619/nexalware/signed-in
+sign_in_return_address = ""                               # where the browser comes back after signing in; empty: http://127.0.0.1:47619/nexalware/signed-in, or the next free port up to 47628
 ```
 
 What a tool touches is one of `files`, `network`, `screen`, `clipboard`, `commands`, `money`, `messages` and `mcp`. Sign-ins to MCP servers are kept encrypted in `.nexalware/sign-ins` with `NEXALWARE_SECRETS_KEY` from `.env`, which `init` creates ([ADR 0010](../docs/adr/0010-mcp-servers.md)).

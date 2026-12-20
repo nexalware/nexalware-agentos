@@ -33,6 +33,7 @@ type Labels struct {
 //	LongReplies: With no MaxTokens, ask each model for up to longReply tokens, within what the catalog
 //	  says it can write, instead of its provider's default. Agents use it: a model that thinks before
 //	  answering spends part of its reply on thinking, and a step may write a whole file.
+//	Thinking: How hard to think, for models that let it be set; others get the request without it.
 type ChatInput struct {
 	Model          string
 	Messages       []Message
@@ -46,6 +47,7 @@ type ChatInput struct {
 	RequirePrice   bool
 	WebSearch      bool
 	LongReplies    bool
+	Thinking       Thinking
 }
 
 // longReply is the most tokens a long reply asks for, where the model can write that many.
@@ -269,10 +271,13 @@ func (s *Service) plan(in ChatInput) (*routing, []Route, error) {
 // request builds the provider request for one route.
 func (s *Service) request(in ChatInput, route Route) Request {
 	maxTokens := in.MaxTokens
-	if maxTokens == nil && in.LongReplies {
-		if m, ok := s.Router().Catalog().Lookup(route.Model); ok && m.MaxOutputTokens > 0 {
-			maxTokens = new(int(min(m.MaxOutputTokens, longReply)))
-		}
+	m, known := s.Router().Catalog().Lookup(route.Model)
+	if maxTokens == nil && in.LongReplies && known && m.MaxOutputTokens > 0 {
+		maxTokens = new(int(min(m.MaxOutputTokens, longReply)))
+	}
+	thinking := in.Thinking
+	if !slices.Contains(m.Thinking, string(thinking)) {
+		thinking = ""
 	}
 	return Request{
 		Model:       route.Native,
@@ -282,6 +287,7 @@ func (s *Service) request(in ChatInput, route Route) Request {
 		Stop:        in.Stop,
 		Tools:       in.Tools,
 		WebSearch:   in.WebSearch,
+		Thinking:    thinking,
 	}
 }
 

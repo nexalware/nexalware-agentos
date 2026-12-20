@@ -466,7 +466,8 @@ func TestCostLimitStopsTheRun(t *testing.T) {
 
 	out := drive(start(t, t.Context(), h, a, "Weather?"), map[string]toolFunc{"weather": weather})
 
-	if reason(out.err) != "limit_exceeded" || !strings.Contains(out.err.Error(), "max_cost_usd") {
+	if reason(out.err) != "limit_exceeded" || !strings.Contains(out.err.Error(), "cost limit of $0.0005. Ask me to continue") ||
+		strings.Contains(out.err.Error(), "max_cost_usd") {
 		t.Fatalf("err = %v", out.err)
 	}
 }

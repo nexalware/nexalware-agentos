@@ -18,6 +18,7 @@ import (
 	"github.com/nexalware/nexalware-agentos/engine/internal/kernel"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
 )
 
 const moneySchema = `{"type":"object","properties":{"to":{"type":"string"},"amount":{"type":"number"}},"required":["to","amount"],"additionalProperties":false}`
@@ -422,6 +423,37 @@ func TestApprovalForTheRunIsNeverForMoney(t *testing.T) {
 		if out.err != nil || len(asked) != want || executed.count() != 2 {
 			t.Fatalf("money=%v: asked %d, ran %d, err %v", money, len(asked), executed.count(), out.err)
 		}
+	}
+}
+
+func TestAllReadingIsApprovedAtOnceAndNothingElse(t *testing.T) {
+	h := newHarness(t, steps("Done.",
+		[]models.ToolCall{call("a1", "shop__list_projects", map[string]any{"id": "p1"})},
+		[]models.ToolCall{call("a2", "shop__list_domains", map[string]any{"id": "p1"})},
+		[]models.ToolCall{call("a3", "shop__create_project", map[string]any{"id": "p2"})}), say("unused"))
+	withActions(t, h)
+	withToolbox(t, h, tools.Settings{})
+	agent := hostingAgent(t, &agentosv1.McpServer{AlwaysShowTheseTools: []string{"list_projects", "list_domains", "create_project"}})
+	agent.Tools[len(agent.Tools)-1].GetMcp().Url = hostingServerWithReaders(t, "list_projects", "list_domains")
+	answer := func(a *agentosv1.ApprovalRequired) []*agentosv1.ApprovalDecision {
+		return []*agentosv1.ApprovalDecision{{ApprovalId: a.GetApprovalId(), Approved: true, AllReading: true, Approver: "dare"}}
+	}
+
+	for _, want := range [][]string{{"shop__list_projects", "shop__create_project"}, {"shop__create_project"}} {
+		out, asked, _ := driveApproving(startIn(t, t.Context(), h, agent, "Go", "chat-1"), answer, receipt)
+		var names []string
+		for _, a := range asked {
+			names = append(names, a.GetTool())
+			if reads := a.GetReadsFrom(); (reads == "Shop") != (a.GetTool() == "shop__list_projects") {
+				t.Errorf("%s reads from %q", a.GetTool(), reads)
+			}
+		}
+		if out.err != nil || !slices.Equal(names, want) {
+			t.Fatalf("asked %v, want %v, err %v", names, want, out.err)
+		}
+		h.alpha.reply = steps("Done.",
+			[]models.ToolCall{call("b1", "shop__list_domains", map[string]any{"id": "p3"})},
+			[]models.ToolCall{call("b2", "shop__create_project", map[string]any{"id": "p4"})})
 	}
 }
 

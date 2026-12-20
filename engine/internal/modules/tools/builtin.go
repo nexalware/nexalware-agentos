@@ -26,6 +26,11 @@ import (
 //	Timeout: How long one call may take, when longer than the engine's usual limit.
 //	Run: Does the work with checked arguments and returns the result as JSON for the model, or an
 //	  error in plain words that the model can act on.
+//	Server: Its MCP server or driver; empty for built-ins.
+//	Original, Summary: Its own name and description there.
+//	AlwaysShow: Sent from the start.
+//	Title: Its readable name there, when the server gives one.
+//	Risk: What its server or driver says it can do; empty for built-ins.
 type Tool struct {
 	Name        string
 	Description string
@@ -37,7 +42,25 @@ type Tool struct {
 	Needs       func(arguments json.RawMessage) ([]Need, error)
 	Timeout     time.Duration
 	Run         func(ctx context.Context, arguments json.RawMessage) (string, error)
+	Server      string
+	Original    string
+	Summary     string
+	ServerAbout string
+	AlwaysShow  bool
+	Title       string
+	Risk        Risk
 }
+
+// Risk is what a server or driver says its tool can do.
+type Risk string
+
+// Risks, from the safest; RiskUnknown means it did not say.
+const (
+	RiskOnlyReads Risk = "only reads"
+	RiskChanges   Risk = "changes"
+	RiskUnknown   Risk = "unknown"
+	RiskDeletes   Risk = "deletes"
+)
 
 // builder makes a built-in's tools for one run from the agent's settings for it and the owner's rules.
 type builder func(settings json.RawMessage, policy Policy, s *Session) ([]Tool, error)

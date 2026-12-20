@@ -99,10 +99,9 @@ func chipName() string {
 	return runtime.GOARCH
 }
 
-// Describe tells the model about this computer and the run's starting folder, for the start of every
-// run. It never names the person's account: the home folder is written as ~.
-func (s *Session) Describe() string {
-	f := learn()
+// Today tells the model the date, for agents that do not use this computer. It leaves out the time:
+// words that change every minute at the start of a request would make the whole conversation cost full price.
+func Today() string {
 	now := time.Now()
 	zone, offset := now.Zone()
 	place := os.Getenv("TZ")
@@ -116,10 +115,17 @@ func (s *Session) Describe() string {
 	if place != "" {
 		zone = place + ", " + zone
 	}
+	return fmt.Sprintf("Today is %s, %s (UTC%+03d:%02d).", now.Format("Monday 2 January 2006"), zone, offset/3600, abs(offset%3600)/60)
+}
+
+// Describe tells the model about this computer and the run's starting folder, for the start of every
+// run. It never names the person's account: the home folder is written as ~.
+func (s *Session) Describe() string {
+	f := learn()
 	var b strings.Builder
 	b.WriteString("About the computer you are running on:\n")
 	fmt.Fprintf(&b, "- System: %s on %s; shell: %s\n", f.system, f.chip, f.shell)
-	fmt.Fprintf(&b, "- Now: %s, %s (UTC%+03d:%02d)\n", now.Format("Monday 2 January 2006, 15:04"), zone, offset/3600, abs(offset%3600)/60)
+	fmt.Fprintf(&b, "- %s For the time, run a command or use a clock tool.\n", Today())
 	fmt.Fprintf(&b, "- Starting folder: %s", s.Start())
 	if s.free {
 		b.WriteString(" (files here may be changed without asking)")
@@ -143,13 +149,22 @@ func (s *Session) Describe() string {
 		fmt.Fprintf(&b, "- Ways to install software: %s\n", strings.Join(f.installers, ", "))
 	}
 	if free, ok := freeSpace(s.start); ok {
-		fmt.Fprintf(&b, "- Free disk space: %s\n", size(free))
+		fmt.Fprintf(&b, "- Free disk space: %s\n", roughly(free))
 	}
 	if recordings := s.describeRecordings(); recordings != "" {
 		b.WriteString(recordings + "\n")
 	}
 	b.WriteString("Use commands and paths that suit this system.")
 	return b.String()
+}
+
+// roughly writes free space in steps of 10 GB, so the words rarely change.
+func roughly(free uint64) string {
+	const step = 10 << 30
+	if free < 2*step {
+		return "about " + size(free)
+	}
+	return "more than " + size(free/step*step)
 }
 
 // size writes a number of bytes in words, e.g. "120 GB".

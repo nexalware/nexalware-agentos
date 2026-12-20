@@ -9,9 +9,13 @@
 # you prefer first. Entries for providers without a key are ignored.
 #
 # Tiers, best first:
+#   premium   very expensive; used only when the code names the model, never chosen by itself
 #   frontier  hardest reasoning, long agentic work
 #   standard  everyday quality at lower cost
 #   small     fast and cheap: classification, extraction, simple replies
+#
+# A model whose output costs more than most_per_million_output_tokens in nexalware.toml ($25 by
+# default) is also used only when named, whatever its tier here.
 #
 # Adding a model: add an entry below and restart the engine; `nexalware agentos models check`
 #   compares the catalog with what each provider offers.
@@ -25,7 +29,9 @@
 #   helpers  also splits work and leads helper agents well
 #   commands runs commands well: reads each result and tries another way when one fails
 #            (the practice task of `models check`, passed 3 times in a row)
-# price: USD per million tokens, from each provider's pricing page on 2026-12-03.
+# thinking: the levels the provider accepts for how hard to think; leave out when it cannot be set.
+#   From Anthropic's effort page and Groq's reasoning page on 2026-12-19, OpenAI's model pages on 2026-12-20.
+# price: USD per million tokens, from each provider's pricing page on 2026-12-03, OpenAI's on 2026-12-20.
 #   cache_read and cache_write default to the input price. long_prompt_over and long
 #   give the prices for prompts with more input tokens than that. A model without a
 #   price is skipped when a run sets max_cost_usd, because its cost cannot be bounded.
@@ -41,15 +47,40 @@ inputs = ["text", "image"]
 max_output_tokens = 128_000
 features = ["tools", "helpers", "web_search", "commands"]
 price = { input = 4, output = 20, cache_read = 0.20, cache_write = 5, web_search = 10 }
+thinking = ["low", "medium", "high"]
 
 [[chat]]
 model = "anthropic/claude-fable-5-2"
-tier = "frontier"
+tier = "premium"
 context_window = 1_000_000
 inputs = ["text", "image"]
 max_output_tokens = 128_000
 features = ["tools", "helpers", "web_search", "commands"]
 price = { input = 8, output = 40, cache_read = 0.20, cache_write = 10, web_search = 10 }
+thinking = ["low", "medium", "high"]
+
+[[chat]]
+model = "openai/gpt-6.2-sol"
+tier = "frontier"
+context_window = 1_050_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+stop_sequences = false
+features = ["tools", "helpers", "commands"]
+price = { input = 2, output = 10, cache_read = 0.10, cache_write = 2.50, long_prompt_over = 272_000, long = { input = 4, output = 15, cache_read = 0.20, cache_write = 5 } }
+thinking = ["low", "medium", "high"]
+
+[[chat]]
+# Starts more crew agents than a task needs (3 of 3 tests on 2026-12-20), so it is not marked helpers.
+model = "openai/gpt-6.3-astra"
+tier = "premium"
+context_window = 1_050_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+stop_sequences = false
+features = ["tools", "commands"]
+price = { input = 8, output = 40, cache_read = 0.40, cache_write = 10, long_prompt_over = 272_000, long = { input = 16, output = 60, cache_read = 0.80, cache_write = 20 } }
+thinking = ["low", "medium", "high"]
 
 # ---------------------------------------------------------------- chat: standard
 # Reads images (tested 2026-12-01). Groq refuses images smaller than 32x32 pixels,
@@ -63,6 +94,7 @@ max_output_tokens = 16_384
 min_image_side = 32
 features = ["tools"]
 price = { input = 0.80, output = 4 }
+thinking = ["low", "medium", "high"]
 
 [[chat]]
 # gpt-oss applies stop sequences to its hidden reasoning too, so a common stop
@@ -75,6 +107,7 @@ max_output_tokens = 65_536
 stop_sequences = false
 features = ["tools", "helpers", "commands"]
 price = { input = 0.33, output = 0.71, cache_read = 0.17 }
+thinking = ["low", "medium", "high"]
 
 [[chat]]
 model = "anthropic/claude-sonnet-5-5"
@@ -84,6 +117,29 @@ inputs = ["text", "image"]
 max_output_tokens = 128_000
 features = ["tools", "helpers", "web_search", "commands"]
 price = { input = 2, output = 10, cache_read = 0.10, cache_write = 2.50, web_search = 10 }
+thinking = ["low", "medium", "high"]
+
+[[chat]]
+model = "openai/gpt-6.2-sol"
+tier = "standard"
+context_window = 1_050_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+stop_sequences = false
+features = ["tools", "helpers", "commands"]
+price = { input = 2, output = 10, cache_read = 0.10, cache_write = 2.50, long_prompt_over = 272_000, long = { input = 4, output = 15, cache_read = 0.20, cache_write = 5 } }
+thinking = ["low", "medium", "high"]
+
+[[chat]]
+model = "openai/gpt-6.1-terra"
+tier = "standard"
+context_window = 1_050_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+stop_sequences = false
+features = ["tools", "helpers", "commands"]
+price = { input = 1, output = 5, cache_read = 0.05, cache_write = 1.25, long_prompt_over = 272_000, long = { input = 2, output = 7.50, cache_read = 0.10, cache_write = 2.50 } }
+thinking = ["low", "medium", "high"]
 
 
 # ---------------------------------------------------------------- chat: small
@@ -105,6 +161,7 @@ max_output_tokens = 16_384
 min_image_side = 32
 features = ["tools"]
 price = { input = 0.80, output = 4 }
+thinking = ["low", "medium", "high"]
 
 [[chat]]
 model = "anthropic/claude-haiku-5-5"
@@ -114,6 +171,18 @@ inputs = ["text", "image"]
 max_output_tokens = 128_000
 features = ["tools", "helpers", "web_search", "commands"]
 price = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125, long_prompt_over = 100_000, long = { input = 0.50, output = 2.50, cache_read = 0.05, cache_write = 0.625 }, web_search = 10 }
+thinking = ["low", "medium", "high"]
+
+[[chat]]
+model = "openai/gpt-6-luna"
+tier = "small"
+context_window = 1_050_000
+inputs = ["text", "image"]
+max_output_tokens = 128_000
+stop_sequences = false
+features = ["tools", "helpers", "commands"]
+price = { input = 0.10, output = 0.50, cache_read = 0.01, cache_write = 0.125, long_prompt_over = 272_000, long = { input = 0.20, output = 0.75, cache_read = 0.02, cache_write = 0.25 } }
+thinking = ["low", "medium", "high"]
 
 # OpenAI: add entries once OPENAI_API_KEY is set; `make models-check` lists the
 # model names your key can use.

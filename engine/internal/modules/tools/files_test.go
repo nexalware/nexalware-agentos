@@ -407,7 +407,7 @@ func TestSessionsAndAskSettings(t *testing.T) {
 		t.Errorf("tilde = %q", got)
 	}
 	about := s.Describe()
-	for _, want := range []string{"System:", "Now:", "Starting folder:", "files here may be changed without asking"} {
+	for _, want := range []string{"System:", "Today is", "Starting folder:", "files here may be changed without asking"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("the description lacks %q:\n%s", want, about)
 		}

@@ -70,6 +70,7 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 	defer cancel(nil)
 	r := newRun(sp, labelsOf(start.GetLabels()), service, s.module.log.Load())
 	r.s.session = session
+	r.s.counts = s.module.counts.Load()
 	session.SetSearch(func(ctx context.Context, query string) (tools.SearchAnswer, error) {
 		found, err := r.service.Search(ctx, query, r.labels)
 		if errors.Is(err, models.ErrNoWebSearch) {
@@ -120,7 +121,11 @@ func (s *rpc) RunAgent(stream grpc.BidiStreamingServer[agentosv1.AgentClientMess
 		if store != nil {
 			r.saveStopped(ctx, store, err)
 		}
-		r.log.Warn("agent run failed", "reason", reasonOf(ctx, err), "error", stoppedBecause(err))
+		failed := []any{"reason", reasonOf(ctx, err), "error", stoppedBecause(err)}
+		if e, ok := models.AsError(err); ok && e.ForDeveloper != "" {
+			failed = append(failed, "for_developer", e.ForDeveloper)
+		}
+		r.log.Warn("agent run failed", failed...)
 		r.ended(kindAgent, "failed", reasonOf(ctx, err), false)
 	}
 	close(r.events)
@@ -185,13 +190,18 @@ func (r *run) read(ctx context.Context, stream grpc.BidiStreamingServer[agentosv
 	}
 }
 
+// tookTooLong tells the person a run ran out of time, and what to do.
+const tookTooLong = "This took longer than I'm allowed to spend on it, so I stopped. Please try again; asking for a smaller part " +
+	"of the task at a time may help."
+
 // runError maps how a run failed to a status with a stable code.
 func runError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(context.Cause(ctx), errCancelled):
 		return transport.Error(codes.Canceled, "cancelled", "the run was cancelled")
 	case errors.Is(context.Cause(ctx), errTimedOut) || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
-		return models.ToStatus(models.Fail(models.CodeLimitExceeded, "the run reached its timeout_seconds"))
+		return models.ToStatus(&models.Error{Code: models.CodeLimitExceeded, Message: tookTooLong,
+			ForDeveloper: "the run reached its timeout_seconds; give the agent more time with its timeout setting if tasks like this need longer."})
 	}
 	return models.ToStatus(err)
 }

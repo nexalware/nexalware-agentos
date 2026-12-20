@@ -83,7 +83,7 @@ func TestSavesAndRecallsWholeTurns(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got, err := s.Load(ctx, "a", "t1")
+			got, _, err := s.Load(ctx, "a", "t1")
 
 			if err != nil || len(got) != 6 {
 				t.Fatalf("got %d messages, err %v", len(got), err)
@@ -108,7 +108,7 @@ func TestKeepsOnlyTheNewestMessagesAndStartsAtTheUser(t *testing.T) {
 				}
 			}
 
-			got, err := s.Load(ctx, "a", "t")
+			got, _, err := s.Load(ctx, "a", "t")
 
 			if err != nil || len(got) != 8 || got[0].Text() != "q2" {
 				t.Fatalf("got %d messages starting %q, err %v", len(got), got[0].Text(), err)
@@ -129,11 +129,36 @@ func TestForgetsOneAgentOrEveryAgent(t *testing.T) {
 			if n, err := s.Forget(ctx, "a", "t"); err != nil || n != 4 {
 				t.Fatalf("forget a: %d, %v", n, err)
 			}
-			if got, _ := s.Load(ctx, "b", "t"); len(got) != 4 {
+			if got, _, _ := s.Load(ctx, "b", "t"); len(got) != 4 {
 				t.Fatalf("b lost its history: %d", len(got))
 			}
 			if n, err := s.Forget(ctx, "", "t"); err != nil || n != 4 {
 				t.Fatalf("forget all: %d, %v", n, err)
+			}
+		})
+	}
+}
+
+func TestAPlanIsKeptPerAgentAndForgotten(t *testing.T) {
+	for name, s := range stores(t, 1000) {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			for _, plan := range []string{"first", "second"} {
+				if err := s.KeepPlan(ctx, "a", "t", []byte(plan)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := s.Plan(ctx, "a", "t"); err != nil || string(got) != "second" {
+				t.Fatalf("plan = %q, %v", got, err)
+			}
+			if got, err := s.Plan(ctx, "b", "t"); err != nil || got != nil {
+				t.Fatalf("another agent sees the plan: %q, %v", got, err)
+			}
+			if _, err := s.Forget(ctx, "a", "t"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.Plan(ctx, "a", "t"); err != nil || got != nil {
+				t.Fatalf("a forgotten thread kept its plan: %q, %v", got, err)
 			}
 		})
 	}
@@ -154,7 +179,7 @@ func TestRunsOnOneThreadSaveTogether(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got, _ := s.Load(t.Context(), "a", "busy"); len(got) != 80 {
+			if got, _, _ := s.Load(t.Context(), "a", "busy"); len(got) != 80 {
 				t.Fatalf("got %d messages", len(got))
 			}
 		})
@@ -288,5 +313,47 @@ func TestForgetThreadRPC(t *testing.T) {
 	}
 	if _, err := server.ForgetThread(t.Context(), &agentosv1.ForgetThreadRequest{Agent: "bad name", Thread: "t"}); err == nil {
 		t.Fatal("a bad agent name was accepted")
+	}
+}
+
+func TestServicesAreKeptPerThreadAndForgottenWithIt(t *testing.T) {
+	for name, s := range stores(t, 1000) {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			if _, known, err := s.Services(ctx, "a", "t"); known || err != nil {
+				t.Fatalf("known %v, err %v", known, err)
+			}
+			for _, names := range [][]string{{"github"}, {"github", "notion"}} {
+				if err := s.KeepServices(ctx, "a", "t", names); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, known, err := s.Services(ctx, "a", "t"); err != nil || !known || len(got) != 2 {
+				t.Fatalf("got %v %v %v", got, known, err)
+			}
+			for _, kept := range []Tools{{Loaded: []string{"b"}}, {Ready: []string{"r"}, Loaded: []string{"b", "a"}}} {
+				if err := s.KeepTools(ctx, "a", "t", kept); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := s.Tools(ctx, "a", "t"); err != nil || len(got.Ready) != 1 || len(got.Loaded) != 2 || got.Loaded[0] != "b" {
+				t.Fatalf("got %v %v", got, err)
+			}
+			if got, err := s.Tools(ctx, "b", "t"); err != nil || len(got.Loaded) != 0 {
+				t.Fatalf("another agent saw %v %v", got, err)
+			}
+			if _, known, _ := s.Services(ctx, "b", "t"); known {
+				t.Fatal("another agent saw them")
+			}
+			if _, err := s.Forget(ctx, "", "t"); err != nil {
+				t.Fatal(err)
+			}
+			if _, known, _ := s.Services(ctx, "a", "t"); known {
+				t.Fatal("forgetting the thread kept its services")
+			}
+			if got, _ := s.Tools(ctx, "a", "t"); len(got.Loaded) != 0 {
+				t.Fatal("forgetting the thread kept its tools")
+			}
+		})
 	}
 }

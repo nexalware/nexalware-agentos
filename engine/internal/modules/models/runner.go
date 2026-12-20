@@ -3,7 +3,9 @@ package models
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -31,6 +33,7 @@ func run[T any](ctx context.Context, r *Runner, routes []Route, call attempt[T])
 	deadline, _ := ctx.Deadline()
 	var lastErr error
 	var fromProvider, reason string
+	var waitFor *Error
 
 	for i, route := range routes {
 		name := route.Provider.Name()
@@ -39,7 +42,10 @@ func run[T any](ctx context.Context, r *Runner, routes []Route, call attempt[T])
 				"to_provider", name, "to_model", route.Model, "reason", reason)
 		}
 		if skip := r.health.SkipReason(name, route.Model); skip != "" {
-			fromProvider, reason, lastErr = name, skip, skipError(name, skip, r.health.Wait(name, route.Model))
+			fromProvider, reason, lastErr = name, skip, skipError(name, route.Model, skip, r.health.Wait(name, route.Model))
+			if e, _ := AsError(lastErr); e.Code == CodeRateLimited && e.RetryAfter > 0 && waitFor == nil {
+				waitFor = e
+			}
 			continue
 		}
 
@@ -65,27 +71,46 @@ func run[T any](ctx context.Context, r *Runner, routes []Route, call attempt[T])
 		if providerErr == nil {
 			return i, zero, err
 		}
+		explainPlanLimit(providerErr, route.Model)
+		explainNoCredit(providerErr)
+		explainRefusal(providerErr, route.Model)
 		r.health.RecordFailure(name, route.Model, providerErr)
 		if providerErr.Detail != "" {
 			r.log.Warn("provider refused the call", "provider", name, "model", route.Model,
-				"code", string(providerErr.Code), "provider_reason", providerErr.Detail)
+				"code", string(providerErr.Code), "provider_reason", providerErr.Detail, "for_developer", providerErr.ForDeveloper)
+		}
+		if providerErr.Code == CodeRateLimited && providerErr.RetryAfter > 0 && waitFor == nil {
+			waitFor = providerErr
 		}
 		if !providerErr.Retryable || !time.Now().Before(deadline) || i == len(routes)-1 {
-			return i, zero, providerErr
+			return i, zero, worthWaiting(providerErr, waitFor)
 		}
 		fromProvider, reason, lastErr = name, string(providerErr.Code), providerErr
 	}
 	if lastErr == nil {
 		return 0, zero, errors.New("no routes to try")
 	}
-	return len(routes) - 1, zero, lastErr
+	return len(routes) - 1, zero, worthWaiting(lastErr, waitFor)
+}
+
+// worthWaiting prefers an earlier model's short wait over a later model that can never take the request.
+func worthWaiting(last error, waitFor *Error) error {
+	e, ok := AsError(last)
+	if waitFor == nil || !ok || e.Code == CodeRateLimited || !e.PlanLimit {
+		return last
+	}
+	return waitFor
 }
 
 // skipError is the error a caller sees when the last candidate was skipped.
-func skipError(provider, reason string, wait time.Duration) *Error {
+func skipError(provider, model, reason string, wait time.Duration) *Error {
 	switch reason {
 	case SkipRateLimited:
-		return providerError(CodeRateLimited, provider, "provider rate limit reached", wait, nil)
+		e := providerError(CodeRateLimited, provider, busyForPerson("a minute", wait), wait, nil)
+		e.ForDeveloper = fmt.Sprintf("%s: %s reached your %s plan's limit and is paused for %s. "+
+			"A higher %s plan or a model with a higher limit avoids this wait.",
+			provider, strings.TrimPrefix(model, provider+"/"), provider, wait.Round(time.Second), provider)
+		return e
 	case SkipNotReady:
 		return providerError(CodeUpstreamNotFound, provider, "model is not ready yet", 0, nil)
 	case SkipNotOffered:

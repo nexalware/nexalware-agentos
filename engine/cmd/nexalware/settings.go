@@ -55,9 +55,10 @@ const settingsTemplate = `# Nexalware AgentOS settings for this computer.
 # false turns MCP servers off on this computer.
 # allowed = true
 
-# Where the browser comes back after someone signs in to an MCP server. Change it
-# only if the port is taken, or for an app on a server (then finish signing in
-# with finish_sign_in in your code).
+# Where the browser comes back after someone signs in to an MCP server. Empty uses
+# port 47619 on this computer, or the next free port up to 47628 when another
+# program has it. Set it for an app on a server (then finish signing in with
+# finish_sign_in in your code).
 # sign_in_return_address = "http://127.0.0.1:47619/nexalware/signed-in"
 
 
@@ -87,6 +88,10 @@ const settingsTemplate = `# Nexalware AgentOS settings for this computer.
 # skip_provider_after_failures = 5
 # skip_provider_for_seconds = 30
 
+# The dearest model the engine may choose by itself, in US dollars per million tokens
+# it writes. Dearer models are used only when your code names them.
+# most_per_million_output_tokens = 25
+
 # A model catalog of your own instead of the built-in one.
 # catalog = "models.toml"
 
@@ -96,7 +101,7 @@ const settingsTemplate = `# Nexalware AgentOS settings for this computer.
 #
 # [[models.chat]]
 # model = "ollama/qwen3:8b"
-# tier = "small"                   # frontier, standard or small
+# tier = "small"                   # premium, frontier, standard or small
 # context_window = 40960
 # features = ["tools", "commands"] # only what it passed: nexalware agentos models check
 # price = { input = 0, output = 0 }
@@ -153,6 +158,10 @@ const settingsTemplate = `# Nexalware AgentOS settings for this computer.
 # The most crew agents any agent may run at once for big tasks; 0 turns crew agents off.
 # Unset lets each agent choose (4 by default, at most 16).
 # crew_agents = 4
+
+# Keep each service's most-used tools ready, so agents search less. A tool counts once 5 different
+# users ran it; only its name and scrambled user labels are kept, never messages or results.
+# keep_most_used_tools_ready = true
 
 
 # ── Advanced ──────────────────────────────────────────────────────────────────

@@ -328,6 +328,9 @@ func toStatus(err error) error {
 		if !known {
 			code = codes.Internal
 		}
+		if e.ForDeveloper != "" {
+			return transport.ErrorFor(code, string(e.Code), e.Error(), e.RetryAfter, e.ForDeveloper)
+		}
 		if e.RetryAfter > 0 {
 			wait := e.RetryAfter.Round(time.Second)
 			message := fmt.Sprintf("%s; try again in %s", e.Error(), max(wait, time.Second))

@@ -62,6 +62,18 @@ func (r *run) usedTool(name string) {
 	r.tools[name]++
 }
 
+// didWork reports whether the run used any tool besides looking for tools.
+func (r *run) didWork() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name := range r.tools {
+		if name != findToolsName {
+			return true
+		}
+	}
+	return false
+}
+
 // adopt adds a finished run this run started to its team.
 func (r *run) adopt(s runRecord) {
 	r.mu.Lock()
@@ -104,6 +116,20 @@ func (r *run) ended(kind, outcome, reason string, incomplete bool) runRecord {
 	}
 	attrs = append(attrs, "input_tokens", usage.InputTokens, "output_tokens", usage.OutputTokens,
 		"cost_usd", dollars(cost), "cost_known", known, "incomplete", incomplete)
+	if r.labels.User != "" {
+		attrs = append(attrs, "user", r.labels.User)
+	}
+	if r.toolTokens > 0 {
+		attrs = append(attrs, "tool_tokens", r.toolTokens)
+	}
+	for _, list := range []struct {
+		name  string
+		tools []string
+	}{{"tools_picked", r.picked}, {"tools_ready", r.ready}, {"tools_found", r.found}} {
+		if len(list.tools) > 0 {
+			attrs = append(attrs, list.name, list.tools)
+		}
+	}
 	if len(s.Team) > 0 {
 		attrs = append(attrs, "runs_started", countRuns(s.Team), "team", s.Team)
 	}

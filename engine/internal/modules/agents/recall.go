@@ -43,13 +43,30 @@ func (m *Module) recall(ctx context.Context, r *run, service *models.Service) (*
 	if err != nil {
 		return nil, nil, models.Fail(models.CodeMemoryDown, "the memory store cannot be reached, so the agent cannot recall this conversation; try again shortly")
 	}
-	history, err := store.Load(ctx, r.spec.name, r.labels.Thread)
+	history, ids, err := store.Load(ctx, r.spec.name, r.labels.Thread)
 	if err != nil {
 		release()
 		r.log.Error("memory load failed", "error", err)
 		return nil, nil, models.Fail(models.CodeMemoryDown, "the memory store could not be read, so the agent cannot recall this conversation; try again shortly")
 	}
-	r.history = memory.Fit(history, historyBudget(r.spec.model, service.Router()))
+	if r.spec.findTools && len(history) > 0 {
+		before, known, err := store.Services(ctx, r.spec.name, r.labels.Thread)
+		if err != nil {
+			r.log.Warn("the conversation's earlier services could not be read, so none is marked as new", "error", err)
+		}
+		if known {
+			r.markNew(before)
+		}
+		if r.kept, err = store.Tools(ctx, r.spec.name, r.labels.Thread); err != nil {
+			r.log.Warn("the conversation's earlier tools could not be read, so they are found again", "error", err)
+		}
+	}
+	r.recallPlan(ctx, store)
+	budget := historyBudget(r.spec.model, service.Router())
+	if _, own := r.spec.tools[readOldName]; r.spec.shortenOld && !own {
+		history = r.shortenOld(ctx, store, history, ids, budget)
+	}
+	r.history = memory.Fit(history, budget)
 	return store, release, nil
 }
 
@@ -59,6 +76,21 @@ func (r *run) save(ctx context.Context, store *memory.Store, done *agentosv1.Run
 	defer cancel()
 	if err := store.Append(ctx, r.spec.name, r.labels.Thread, r.remember(done)); err != nil {
 		r.log.Error("memory save failed; this turn will not be remembered", "error", err)
+	}
+	r.keepServices(ctx, store)
+}
+
+// keepServices remembers the run's services, so ones connected later are marked as new, and the tools
+// it had, so the next message does not look for them again.
+func (r *run) keepServices(ctx context.Context, store *memory.Store) {
+	if !r.spec.findTools {
+		return
+	}
+	if err := store.KeepServices(ctx, r.spec.name, r.labels.Thread, r.serviceNames()); err != nil {
+		r.log.Warn("the conversation's services could not be kept, so new ones will not be marked", "error", err)
+	}
+	if err := store.KeepTools(ctx, r.spec.name, r.labels.Thread, memory.Tools{Ready: r.ready, Loaded: r.loaded}); err != nil {
+		r.log.Warn("the conversation's tools could not be kept, so they are found again next time", "error", err)
 	}
 }
 
@@ -75,6 +107,7 @@ func (r *run) saveStopped(ctx context.Context, store *memory.Store, cause error)
 	if err := store.Append(ctx, r.spec.name, r.labels.Thread, r.remember(&agentosv1.RunCompleted{Text: note})); err != nil {
 		r.log.Error("memory save failed; this stopped turn will not be remembered", "error", err)
 	}
+	r.keepServices(ctx, store)
 }
 
 // stoppedBecause says in a few words why a run stopped early.
@@ -105,7 +138,7 @@ func historyBudget(model string, router *models.Router) int64 {
 	}
 	var smallest int64
 	for _, m := range catalog.Chat {
-		if !router.Usable(m) || !m.Has(models.FeatureTools) || (model != models.AgentAlias && string(m.Tier) != rest) {
+		if !router.Pickable(m) || !m.Has(models.FeatureTools) || (model != models.AgentAlias && string(m.Tier) != rest) {
 			continue
 		}
 		if smallest == 0 || m.ContextWindow < smallest {

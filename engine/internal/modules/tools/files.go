@@ -1050,7 +1050,9 @@ func globMatcher(pattern string) (func(string) bool, error) {
 		case c == '?':
 			re.WriteString("[^/]")
 		default:
-			re.WriteString(regexp.QuoteMeta(string(c)))
+			_, size := utf8.DecodeRuneInString(pattern[i:])
+			re.WriteString(regexp.QuoteMeta(pattern[i : i+size]))
+			i += size - 1
 		}
 	}
 	re.WriteString("$")

@@ -15,7 +15,7 @@ from collections.abc import Sequence
 
 from nexalware_agentos._proto import engine_pb2 as pb
 from nexalware_agentos._schema import ToolDefinitionError
-from nexalware_agentos.mcp import _NAME, _names
+from nexalware_agentos.mcp import _NAME, _about, _names, _shown_tools
 
 __all__ = ["Driver"]
 
@@ -31,6 +31,10 @@ class Driver:
             ``[drivers.weather]``.
         use_only_these_tools: Give the agent only these of the driver's tools.
         never_use_these_tools: Never give the agent these; the model does not even see them.
+        always_show_these_tools: Give the model these from the start; it finds the other tools
+            when it needs them. For tools nearly every request uses.
+        about: What it is for, in a few words, e.g. ``"hosts our websites"``, so the model knows
+            when to look here. Empty says nothing.
         ask_before_using: These ask before every call, on top of those the driver and the
             owner already make ask.
 
@@ -45,6 +49,8 @@ class Driver:
         use_only_these_tools: Sequence[str] = (),
         never_use_these_tools: Sequence[str] = (),
         ask_before_using: Sequence[str] = (),
+        always_show_these_tools: Sequence[str] = (),
+        about: str = "",
     ) -> None:
         if not _NAME.match(name):
             raise ToolDefinitionError(
@@ -61,6 +67,13 @@ class Driver:
                 f"Driver({name!r}): {sorted(both)[0]!r} is in both use_only_these_tools and"
                 " never_use_these_tools"
             )
+        self.always_show_these_tools = _shown_tools(
+            f"Driver({name!r})",
+            always_show_these_tools,
+            self.use_only_these_tools,
+            self.never_use_these_tools,
+        )
+        self.about = _about(f"Driver({name!r})", about)
 
     def __repr__(self) -> str:
         return f"Driver({self.name!r})"
@@ -71,4 +84,6 @@ class Driver:
             use_only_these_tools=list(self.use_only_these_tools),
             never_use_these_tools=list(self.never_use_these_tools),
             ask_before_using=list(self.ask_before_using),
+            always_show_these_tools=list(self.always_show_these_tools),
+            about=self.about,
         )

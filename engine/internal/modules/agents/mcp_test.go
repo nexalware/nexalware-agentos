@@ -107,7 +107,7 @@ func TestMCPToolsAskInPlainWordsAndAreLoggedAsMCP(t *testing.T) {
 	}
 }
 
-func TestARunAsksThePersonToSignInFirst(t *testing.T) {
+func TestWithoutFindingToolsARunAsksThePersonToSignInFirst(t *testing.T) {
 	fake := oauthtest.New(t)
 	script := steps("Done.", []models.ToolCall{call("w1", "hub__whoami", nil)})
 	h := newHarness(t, script, say("unused"))
@@ -134,6 +134,7 @@ func TestARunAsksThePersonToSignInFirst(t *testing.T) {
 	t.Cleanup(func() { _ = box.Stop(context.Background()) })
 	h.module.toolbox = box
 	agent := agentSpec("worker")
+	agent.FindTools = agentosv1.FindTools_FIND_TOOLS_NEVER
 	agent.Tools = append(agent.Tools, &agentosv1.ToolSpec{Name: "hub", Kind: &agentosv1.ToolSpec_Mcp{Mcp: &agentosv1.McpServer{
 		Url: fake.URL, RunWithoutAsking: []string{"whoami"},
 	}}})

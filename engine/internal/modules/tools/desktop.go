@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
 )
 
 // Picture is an image a tool shows the model, such as a screenshot.
@@ -320,7 +322,7 @@ func (d *desktop) readClipboard(ctx context.Context, _ json.RawMessage) (string,
 	}
 	answer := map[string]any{"text": text}
 	if len(text) > maxClipboard {
-		answer["text"], answer["note"] = text[:maxClipboard], "the clipboard holds more; only the start is shown"
+		answer["text"], answer["note"] = tidy.Cut(text, maxClipboard), "the clipboard holds more; only the start is shown"
 	}
 	return result(answer)
 }

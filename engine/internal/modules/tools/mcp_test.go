@@ -153,7 +153,7 @@ func TestAnMCPServersToolsAskFirstUnlessTheDeveloperSaysNot(t *testing.T) {
 	mcpTool(t, made, "fake__weird_name_with_spaces")
 
 	answer, err := echo.Run(t.Context(), json.RawMessage(`{"text":"hi"}`))
-	if err != nil || !strings.Contains(answer, `you said {\"text\":\"hi\"}`) || !strings.Contains(answer, "the MCP server fake") {
+	if err != nil || !strings.Contains(answer, `you said {"text":"hi"}`) || !strings.Contains(answer, "the MCP server fake") {
 		t.Fatalf("echo = %s, err = %v", answer, err)
 	}
 	if _, err := fail.Run(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "issue 7 does not exist") {
@@ -229,7 +229,8 @@ func TestEachUserHasTheirOwnAccountAndConnection(t *testing.T) {
 	server.Secrets["TOKEN"] = "MY_TOKEN"
 	server.EachUserHasOwnAccount = true
 	s.SetUser("ada", nil)
-	if _, err := m.BuildMCP(t.Context(), server, s); err == nil || !strings.Contains(err.Error(), "user_secrets") {
+	if _, err := m.BuildMCP(t.Context(), server, s); err == nil || !strings.Contains(err.Error(), "user_secrets") ||
+		!strings.Contains(err.Error(), "set each_user_has_own_account=False") || strings.Contains(err.Error(), "owner-token") {
 		t.Fatalf("the owner's key was used for a user: %v", err)
 	}
 	pidOf := func(user, token string) string {
@@ -270,8 +271,8 @@ func TestAProgramStartsInTheRunsFolderEvenInsideTheHomeFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := mcpTool(t, made, "fake__folder").Run(t.Context(), nil)
-	want, _ := filepath.EvalSymlinks(project)
-	if err != nil || !strings.Contains(got, strings.ReplaceAll(want, `\`, `\\`)) {
+	want := filepath.Join(filepath.Base(filepath.Dir(home)), filepath.Base(home), "project")
+	if err != nil || !strings.Contains(strings.ReplaceAll(got, `\\`, `\`), want) {
 		t.Errorf("the program ran in %s, %v; want %s", got, err, want)
 	}
 }

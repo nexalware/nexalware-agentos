@@ -19,6 +19,7 @@ var wavHeader = []byte("RIFF\x24\x00\x00\x00WAVEfmt ")
 type fakeAudio struct {
 	*fake
 	speech []SpeechRequest
+	sound  []byte
 }
 
 func (f *fakeAudio) Transcribe(ctx context.Context, req TranscriptionRequest) (Transcription, error) {
@@ -37,6 +38,9 @@ func (f *fakeAudio) Synthesize(ctx context.Context, req SpeechRequest) (Speech, 
 	f.mu.Unlock()
 	if f.err != nil {
 		return Speech{}, f.err
+	}
+	if f.sound != nil {
+		return Speech{Audio: f.sound, MediaType: "audio/wav"}, nil
 	}
 	return Speech{Audio: wavHeader, MediaType: "audio/wav"}, nil
 }
@@ -295,12 +299,17 @@ func TestSpeechSwitchesVoiceWhenRateLimitedAndSaysHowLongToWait(t *testing.T) {
 	}
 	st := status.Convert(toStatus(err))
 	var retry *errdetails.RetryInfo
+	var developer string
 	for _, d := range st.Details() {
 		if r, ok := d.(*errdetails.RetryInfo); ok {
 			retry = r
 		}
+		if info, ok := d.(*errdetails.ErrorInfo); ok {
+			developer = info.GetMetadata()["for_developer"]
+		}
 	}
-	if retry == nil || retry.GetRetryDelay().AsDuration() != e.RetryAfter || !strings.Contains(st.Message(), "try again in 40s") {
+	if retry == nil || retry.GetRetryDelay().AsDuration() != e.RetryAfter || !strings.Contains(st.Message(), "try again in about a minute") ||
+		strings.Contains(st.Message(), "tts") || !strings.Contains(developer, "tts reached your alpha plan's limit and is paused for 40s") {
 		t.Fatalf("status = %v %v", st.Message(), st.Details())
 	}
 }
@@ -336,7 +345,7 @@ func TestConversationKeepsTheVoiceItSwitchedTo(t *testing.T) {
 	speak := func(thread string) SpeakResult {
 		t.Helper()
 		res, err := h.service.Speak(context.Background(), SpeakInput{
-			Text: "hi", Voices: []string{"x", "z"}, Labels: Labels{Thread: thread},
+			Model: SpeechAlias, Text: "hi", Voices: []string{"x", "z"}, Labels: Labels{Thread: thread},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -360,5 +369,22 @@ func TestConversationKeepsTheVoiceItSwitchedTo(t *testing.T) {
 	now = now.Add(stickyIdle)
 	if res := speak("t1"); res.Voice != "x" || res.Fallback {
 		t.Fatalf("after an idle hour = %+v", res)
+	}
+}
+
+func TestStreamedWAVGetsItsRealSizes(t *testing.T) {
+	head := "RIFF\xff\xff\xff\xffWAVEfmt \x10\x00\x00\x00" + strings.Repeat("\x01", 16)
+	got := finishWAV([]byte(head + "data\xff\xff\xff\xff" + "abcdef"))
+	want := "RIFF\x2a\x00\x00\x00WAVEfmt \x10\x00\x00\x00" + strings.Repeat("\x01", 16) + "data\x06\x00\x00\x00abcdef"
+	if string(got) != want {
+		t.Fatalf("got %q", got)
+	}
+	if again := finishWAV([]byte(want)); string(again) != want {
+		t.Fatalf("a finished file changed: %q", again)
+	}
+	for _, odd := range []string{"", "ID3 mp3", "RIFF\xff\xff\xff\xffWAVE", "RIFF\xff\xff\xff\xffWAVEjunk\xff\xff\xff\xffab"} {
+		if len(finishWAV([]byte(odd))) != len(odd) {
+			t.Errorf("%q changed its length", odd)
+		}
 	}
 }

@@ -13,6 +13,7 @@ const (
 	charsPerToken        = 3
 	imageTokens          = 1_600
 	outputAllowanceToken = 1_024
+	defaultMostOutput    = 25.0
 )
 
 // Needs is what a model must handle to take a request.
@@ -95,12 +96,20 @@ type Router struct {
 	catalog          *Catalog
 	defaultFallbacks []string
 	voices           map[string][]VoiceChoice
+	mostOutput       float64
 	log              *slog.Logger
 }
 
 // WithVoices sets the voices the owner named in nexalware.toml and returns the router.
 func (r *Router) WithVoices(voices map[string][]VoiceChoice) *Router {
 	r.voices = voices
+	return r
+}
+
+// WithMostPerMillionOutput sets the dearest output, in USD per million tokens, of a model the engine
+// may choose by itself, and returns the router.
+func (r *Router) WithMostPerMillionOutput(usd float64) *Router {
+	r.mostOutput = usd
 	return r
 }
 
@@ -115,7 +124,7 @@ func NewRouter(providers []Provider, catalog *Catalog, defaultFallbacks []string
 	for _, p := range providers {
 		byName[p.Name()] = p
 	}
-	return &Router{providers: byName, catalog: catalog, defaultFallbacks: defaultFallbacks, log: log}
+	return &Router{providers: byName, catalog: catalog, defaultFallbacks: defaultFallbacks, mostOutput: defaultMostOutput, log: log}
 }
 
 // Catalog returns the router's catalog.
@@ -139,6 +148,41 @@ func (r *Router) Usable(m ChatModel) bool {
 	return ok
 }
 
+// Pickable reports whether the engine may choose a model by itself: its provider is configured, and
+// it is neither premium nor dearer than the owner allows. Named models are never held to this.
+func (r *Router) Pickable(m ChatModel) bool {
+	return r.Usable(m) && m.affordable(r.mostOutput)
+}
+
+// affordable reports whether a model may be chosen without being named, for the dearest output allowed.
+func (m ChatModel) affordable(mostOutput float64) bool {
+	return m.Tier != TierPremium && (m.Price == nil || m.Price.dearest() <= mostOutput)
+}
+
+// PlanningAdvice tells the developer when none of the models the engine may choose is among the
+// strongest at planning, or "" when one is.
+func PlanningAdvice(c *Catalog, mostOutput float64, usable func(ChatModel) bool) string {
+	best := ChatModel{}
+	for _, m := range c.Chat {
+		if m.Has(FeatureCrewAgents) && usable(m) && m.affordable(mostOutput) && m.Tier.rank() > best.Tier.rank() {
+			best = m
+		}
+	}
+	const add = " For better results on requests with several tasks, add a key for a stronger one, such as ANTHROPIC_API_KEY in .env."
+	switch {
+	case best.Tier == TierFrontier:
+		return ""
+	case best.Model == "":
+		return "None of your models is tested at planning and leading crew agents, so agents do big requests alone." + add
+	}
+	return "Plans and crew agents work best with a stronger model than " + best.Model + ", the best you have now." + add
+}
+
+// PlanningAdvice is the advice for the models in force.
+func (r *Router) PlanningAdvice() string {
+	return PlanningAdvice(r.catalog, r.mostOutput, r.Usable)
+}
+
 // candidate is a model name with whether it is a lower tier than requested and, for catalog picks, its tier.
 type candidate struct {
 	model      string
@@ -153,10 +197,13 @@ func (r *Router) Plan(model string, needs Needs, fallbacks []string, allowDowngr
 	var requested ChatModel
 	var known bool
 	rank := 0
-	if model == AgentAlias {
-		chosen = append(r.forAgents(needs), r.explicit(fallbacks, 0, needs)...)
+	if model == AgentAlias || model == LeadAlias {
+		chosen = append(r.forAgents(model, needs), r.explicit(fallbacks, 0, needs)...)
 	} else if prefix == AliasProvider {
 		tier := Tier(rest)
+		if tier == TierPremium {
+			return nil, modelNotFound("premium models are used only by name; write the model itself, such as anthropic/claude-fable-5-2")
+		}
 		if tier.rank() == 0 {
 			return nil, modelNotFound("unknown alias %q; use nexalware/agent, nexalware/frontier, nexalware/standard or nexalware/small", model)
 		}
@@ -198,6 +245,12 @@ func (r *Router) Plan(model string, needs Needs, fallbacks []string, allowDowngr
 		routes = append(routes, route)
 	}
 	if len(routes) == 0 {
+		if err := r.tooBigToRead(model, needs, allowDowngrade); err != nil {
+			return nil, err
+		}
+		if dear := r.tooDear(model, needs); dear != "" {
+			return nil, modelNotFound("the only model for %q that can take this request is %s, which costs more than the engine may choose by itself ($%g per million output tokens). Name it in your code, or raise most_per_million_output_tokens in nexalware.toml", model, dear, r.mostOutput)
+		}
 		return nil, modelNotFound("no configured model for %q can take this request", model)
 	}
 	if len(routes) == 1 {
@@ -205,6 +258,48 @@ func (r *Router) Plan(model string, needs Needs, fallbacks []string, allowDowngr
 			"reason", r.whyAlone(model, known, requested, needs, fallbacks))
 	}
 	return routes, nil
+}
+
+// tooDear returns a model that could take the request if it did not cost more than the engine may choose.
+func (r *Router) tooDear(model string, needs Needs) string {
+	_, rest, _ := strings.Cut(model, "/")
+	for _, m := range r.catalog.Chat {
+		fits := model == AgentAlias || model == LeadAlias || m.Tier == Tier(rest)
+		if fits && m.Tier != TierPremium && r.Usable(m) && !r.Pickable(m) && needs.unmetBy(m) == "" {
+			return m.Model
+		}
+	}
+	return ""
+}
+
+// TooBigToReadForPerson tells the person a request is more than any model of the app reads at once.
+const TooBigToReadForPerson = "This is more than I can read at once, so I had to stop. Please ask about a smaller part, " +
+	"or start a new conversation."
+
+// tooBigToRead explains a request refused only for its size; nil when size is not the reason.
+func (r *Router) tooBigToRead(model string, needs Needs, allowDowngrade bool) error {
+	sizeless := needs
+	sizeless.Tokens = 0
+	var able []candidate
+	if model == AgentAlias || model == LeadAlias {
+		able = r.forAgents(model, sizeless)
+	} else {
+		_, rest, _ := strings.Cut(model, "/")
+		able = r.fromCatalog(Tier(rest).rank(), sizeless, allowDowngrade)
+	}
+	var largest ChatModel
+	for _, c := range able {
+		if m, ok := r.catalog.Lookup(c.model); ok && m.ContextWindow > largest.ContextWindow {
+			largest = m
+		}
+	}
+	if largest.ContextWindow == 0 {
+		return nil
+	}
+	return &Error{Code: CodeInvalidRequest, Message: TooBigToReadForPerson, NeedsTokens: needs.Tokens,
+		ReadsAtMost: largest.ContextWindow, ForDeveloper: fmt.Sprintf("the request is about %s tokens, more than any configured "+
+			"model for %s can read at once (largest: %s, %s tokens)", Thousands(int(needs.Tokens)), model, largest.Model,
+			Thousands(int(largest.ContextWindow)))}
 }
 
 // requestedCanTake explains why a model the caller named cannot take the request.
@@ -235,7 +330,7 @@ func (r *Router) fromCatalog(rank int, needs Needs, allowDowngrade bool) []candi
 	var chosen []candidate
 	for tierRank := rank; tierRank >= lowest; tierRank-- {
 		for _, m := range r.catalog.Chat {
-			if m.Tier.rank() == tierRank && r.Usable(m) && needs.unmetBy(m) == "" {
+			if m.Tier.rank() == tierRank && r.Pickable(m) && needs.unmetBy(m) == "" {
 				chosen = append(chosen, candidate{model: m.Model, downgraded: tierRank < rank, tier: m.Tier})
 			}
 		}
@@ -244,14 +339,19 @@ func (r *Router) fromCatalog(rank int, needs Needs, allowDowngrade bool) []candi
 }
 
 // forAgents lists the models behind nexalware/agent: those that lead crew agents well, then any that call
-// tools, each group by tier from standard up to frontier and then small.
-func (r *Router) forAgents(needs Needs) []candidate {
+// tools, each group by tier from standard up to frontier and then small. Behind nexalware/lead the
+// strongest tier comes first.
+func (r *Router) forAgents(model string, needs Needs) []candidate {
+	tiers := []Tier{TierStandard, TierFrontier, TierSmall}
+	if model == LeadAlias {
+		tiers = []Tier{TierFrontier, TierStandard, TierSmall}
+	}
 	var chosen []candidate
 	for _, crewAgents := range []bool{true, false} {
-		for _, tier := range []Tier{TierStandard, TierFrontier, TierSmall} {
+		for _, tier := range tiers {
 			for _, m := range r.catalog.Chat {
 				if m.Tier == tier && m.Has(FeatureTools) && m.Has(FeatureCrewAgents) == crewAgents &&
-					r.Usable(m) && needs.unmetBy(m) == "" {
+					r.Pickable(m) && needs.unmetBy(m) == "" {
 					chosen = append(chosen, candidate{model: m.Model, tier: m.Tier})
 				}
 			}
@@ -304,12 +404,15 @@ func (r *Router) whyAlone(model string, known bool, requested ChatModel, needs N
 	if !known && prefix != AliasProvider {
 		return "the model is not in the catalog; add it there or send fallback models"
 	}
-	if model == AgentAlias {
+	if model == AgentAlias || model == LeadAlias {
 		return "only one configured model in the catalog calls tools; add a key for another provider"
 	}
 	tier := Tier(rest)
 	if known {
 		tier = requested.Tier
+	}
+	if tier == TierPremium {
+		return "it is a premium model, and the engine never chooses another in its place; send fallback models to allow some"
 	}
 	var blocked []string
 	for _, m := range r.catalog.Chat {
@@ -318,6 +421,8 @@ func (r *Router) whyAlone(model string, known bool, requested ChatModel, needs N
 		}
 		if !r.Usable(m) {
 			blocked = append(blocked, m.Model+": provider not configured")
+		} else if !r.Pickable(m) {
+			blocked = append(blocked, m.Model+": costs more than most_per_million_output_tokens")
 		} else if reason := needs.unmetBy(m); reason != "" {
 			blocked = append(blocked, m.Model+": "+reason)
 		}

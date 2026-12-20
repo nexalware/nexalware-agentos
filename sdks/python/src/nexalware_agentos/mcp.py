@@ -55,6 +55,7 @@ _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PLACEHOLDER = re.compile(r"\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}")
 _MAX_SECONDS_PER_CALL = 900
+_MAX_ABOUT = 500
 _INSPECT_TIMEOUT = 120.0
 _SIGN_IN_TIMEOUT = 11 * 60.0
 
@@ -130,12 +131,15 @@ class SignInRequest:
         link: Where to sign in. Open it in the person's browser, or send it to them.
         site: The sign-in page's host, e.g. ``"github.com"``, to tell people where they go.
         user: The user who should sign in (``Labels(user=...)``); empty for you, the owner.
+        message: Why, in plain words for the person, when the agent asks while it works; show
+            it with the link. Empty when the sign-in is needed before the agent starts.
     """
 
     server: str
     link: str
     site: str
     user: str = ""
+    message: str = ""
 
 
 SignInAsker = Callable[[SignInRequest], "Awaitable[None] | None"]
@@ -147,8 +151,9 @@ def open_in_browser(request: SignInRequest) -> None:
     Args:
         request: The server and its link.
     """
+    why = f"{request.message}\n" if request.message else ""
     print(
-        f"\nSign in to {request.server} at {request.site}. Opening your browser…\n"
+        f"\n{why}Sign in to {request.server} at {request.site}. Opening your browser…\n"
         f"If it does not open, copy this link into it:\n{request.link}\n",
         file=sys.stderr,
         flush=True,
@@ -254,6 +259,34 @@ def _names(setting: str, value: Sequence[str]) -> tuple[str, ...]:
     return names
 
 
+def _shown_tools(
+    where: str, shown: Sequence[str], only: Sequence[str], never: Sequence[str]
+) -> tuple[str, ...]:
+    """Check always_show_these_tools against the tools the agent may use."""
+    names = _names("always_show_these_tools", shown)
+    for name in names:
+        if name in never:
+            raise ToolDefinitionError(
+                f"{where}: {name!r} is in both always_show_these_tools and never_use_these_tools"
+            )
+        if only and name not in only:
+            raise ToolDefinitionError(
+                f"{where}: always_show_these_tools has {name!r}, but use_only_these_tools does"
+                " not; add it there too"
+            )
+    return names
+
+
+def _about(where: str, about: str) -> str:
+    """Check the words that say what a service is for."""
+    if not isinstance(about, str):
+        raise ToolDefinitionError(f'{where}: about must be text, e.g. about="pages and notes"')
+    words = about.strip()
+    if len(words.encode()) > _MAX_ABOUT:
+        raise ToolDefinitionError(f"{where}: about may be at most {_MAX_ABOUT} characters")
+    return words
+
+
 def _env_names(setting: str, value: Mapping[str, str] | None) -> dict[str, str]:
     """Check a mapping of variable names and return it as a dict."""
     out = dict(value or {})
@@ -306,9 +339,15 @@ class MCP:
             ``NAME`` from ``.env`` goes, e.g. ``{"Authorization": "Bearer {GITHUB_TOKEN}"}``.
         use_only_these_tools: Give the agent only these of the server's tools.
         never_use_these_tools: Never give the agent these; the model does not even see them.
+        always_show_these_tools: Give the model these from the start; it finds the other tools
+            when it needs them. For tools nearly every request uses.
+        about: What it is for, in a few words, e.g. ``"hosts our websites"``, so the model knows
+            when to look here. Empty uses the server's own description.
         run_without_asking: These run without asking; every other tool asks first.
-        each_user_has_own_account: Each user of your app uses their own account: keys come only
-            from that user's ``user_secrets`` or their own sign-in, never from ``.env``.
+        each_user_has_own_account: Each user of your app (``Labels(user=...)``) uses their own
+            account: keys come only from that user's ``user_secrets`` or their own sign-in, never
+            from ``.env``. On by default; ``False`` shares one account, or the keys in ``.env``,
+            with everyone.
         download_if_missing: Let ``npx``, ``uvx`` and ``docker`` download what the command
             needs. Off by default: nothing is downloaded unless someone asks.
         seconds_per_call: How long one call may take; 60 by default, at most 900.
@@ -334,8 +373,10 @@ class MCP:
         headers: Mapping[str, str] | None = None,
         use_only_these_tools: Sequence[str] = (),
         never_use_these_tools: Sequence[str] = (),
+        always_show_these_tools: Sequence[str] = (),
+        about: str = "",
         run_without_asking: Sequence[str] = (),
-        each_user_has_own_account: bool = False,
+        each_user_has_own_account: bool = True,
         download_if_missing: bool = False,
         seconds_per_call: float | None = None,
         sign_in_app_id: str | None = None,
@@ -379,6 +420,13 @@ class MCP:
                 f"MCP({name!r}): {sorted(both)[0]!r} is in both use_only_these_tools and"
                 " never_use_these_tools"
             )
+        self.always_show_these_tools = _shown_tools(
+            f"MCP({name!r})",
+            always_show_these_tools,
+            self.use_only_these_tools,
+            self.never_use_these_tools,
+        )
+        self.about = _about(f"MCP({name!r})", about)
         if seconds_per_call is not None and not 1 <= seconds_per_call <= _MAX_SECONDS_PER_CALL:
             raise ToolDefinitionError(
                 f"seconds_per_call must be between 1 and {_MAX_SECONDS_PER_CALL}"
@@ -422,7 +470,12 @@ class MCP:
         return f"MCP({self.name!r}, {where}{user})"
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str] = "mcp.json") -> list[MCP]:
+    def load(
+        cls,
+        path: str | os.PathLike[str] = "mcp.json",
+        *,
+        each_user_has_own_account: bool = True,
+    ) -> list[MCP]:
         """Read the servers of an ``mcp.json`` file, as Claude Desktop, Cursor and VS Code use.
 
         Values typed into the file's ``env`` and ``headers`` are never used, so keys are not
@@ -433,6 +486,8 @@ class MCP:
 
         Args:
             path: The file; ``mcp.json`` in this folder by default.
+            each_user_has_own_account: As for :class:`MCP`. ``False`` shares the keys in ``.env``
+                with everyone, e.g. for a program only you use.
 
         Returns:
             One :class:`MCP` per server, every tool asking first; pass them to ``Agent(tools=...)``.
@@ -456,11 +511,11 @@ class MCP:
                 raise ToolDefinitionError(f"{source}: {name!r} must be an object")
             if entry.get("disabled"):
                 continue
-            out.append(cls._from_entry(str(source), name, entry))
+            out.append(cls._from_entry(str(source), name, entry, each_user_has_own_account))
         return out
 
     @classmethod
-    def _from_entry(cls, source: str, name: str, entry: dict[str, Any]) -> MCP:
+    def _from_entry(cls, source: str, name: str, entry: dict[str, Any], own: bool) -> MCP:
         """Make one server from its entry in an mcp.json file."""
         kind = entry.get("type", "")
         if kind == "sse":
@@ -472,12 +527,12 @@ class MCP:
             headers = {}
             for header, value in dict(entry.get("headers") or {}).items():
                 headers[header] = _header_template(name, header, str(value))
-            return cls(name, url=str(entry["url"]), headers=headers)
+            return cls(name, url=str(entry["url"]), headers=headers, each_user_has_own_account=own)
         if "command" not in entry:
             raise ToolDefinitionError(f"{source}: {name!r} needs a command or a url")
         command = [str(entry["command"]), *(str(a) for a in entry.get("args") or ())]
         secrets = {variable: variable for variable in dict(entry.get("env") or {})}
-        return cls(name, start_command=command, secrets=secrets)
+        return cls(name, start_command=command, secrets=secrets, each_user_has_own_account=own)
 
     def for_user(self, user: str, user_secrets: Mapping[str, str] | None = None) -> MCP:
         """The same server for one user of your app, e.g. for :meth:`call` with their account.
@@ -512,6 +567,8 @@ class MCP:
             McpProblem: The server cannot be reached, with steps to fix it.
         """
         got = self._inspect()
+        if got.sign_in_needed and got.problems:
+            raise McpProblem(got.problems)
         if got.sign_in_needed:
             raise McpProblem([got.sign_in_needed + " In Python: server.sign_in()."])
         if not got.tools and got.problems:
@@ -639,8 +696,10 @@ class MCP:
             headers=self.headers,
             use_only_these_tools=list(self.use_only_these_tools),
             never_use_these_tools=list(self.never_use_these_tools),
+            always_show_these_tools=list(self.always_show_these_tools),
+            about=self.about,
             run_without_asking=list(self.run_without_asking),
-            each_user_has_own_account=self.each_user_has_own_account,
+            one_account_for_everyone=not self.each_user_has_own_account,
             download_if_missing=self.download_if_missing,
             sign_in_app_id=self.sign_in_app_id,
             sign_in_app_secret=self.sign_in_app_secret,
@@ -662,7 +721,13 @@ def _header_template(server: str, header: str, value: str) -> str:
 
 def _sign_in_request(event: pb.SignInRequired) -> SignInRequest:
     """A sign-in event as the SDK shows it."""
-    return SignInRequest(server=event.server, link=event.link, site=event.site, user=event.user)
+    return SignInRequest(
+        server=event.server,
+        link=event.link,
+        site=event.site,
+        user=event.user,
+        message=event.message,
+    )
 
 
 async def _wait(awaitable: Awaitable[None]) -> None:

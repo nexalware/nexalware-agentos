@@ -11,13 +11,17 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	agentosv1 "github.com/nexalware/nexalware-agentos/engine/gen/nexalware/agentos/v1"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/actions"
+	"github.com/nexalware/nexalware-agentos/engine/internal/modules/memory"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/models"
 	"github.com/nexalware/nexalware-agentos/engine/internal/modules/tools"
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
+	"github.com/nexalware/nexalware-agentos/engine/internal/toolcounts"
 )
 
 // dataNote is added to every agent's instructions to limit prompt injection through tool output.
@@ -84,16 +88,46 @@ type run struct {
 	interrupt context.CancelCauseFunc
 	model     string
 
-	started   bool
-	usage     models.Usage
-	cost      float64
-	costKnown bool
-	steps     int
-	toolCalls int
-	tools     map[string]int
-	began     time.Time
-	subRuns   []runRecord
-	updates   []string
+	started     bool
+	usage       models.Usage
+	cost        float64
+	costKnown   bool
+	steps       int
+	toolCalls   int
+	tools       map[string]int
+	began       time.Time
+	subRuns     []runRecord
+	updates     []string
+	loaded      []string
+	kept        memory.Tools
+	oldResults  func(ctx context.Context, id int64) (string, bool, error)
+	repaired    map[string]bool
+	signedIn    map[string]bool
+	declined    map[string]bool
+	plan        *plan
+	fits        int
+	narrowed    map[string]bool
+	stash       map[string]*stashed
+	drops       []drop
+	toldParts   bool
+	toldWaiting bool
+	ready       []string
+	picked      []string
+	found       []string
+	toolTokens  int
+	looked      map[string]bool
+	offered     map[string]bool
+	asked       string
+	fresh       map[string]bool
+	leading     bool
+	harder      bool
+	failures    int
+	label       string
+	crew        *team
+	refused     bool
+	heldBack    bool
+	nudges      int
+	planNote    string
 }
 
 // shared is what every agent of one run shares: the calls and approvals waiting for the SDK, and the
@@ -108,6 +142,8 @@ type run struct {
 //	declined: Calls the approver said no to, by tool and arguments; they are never asked about again.
 //	blocked: Tools the approver said no to for the rest of the run.
 //	session: What the run may touch on this computer; nil in tests that need no computer.
+//	counts: The engine's most-used tools; nil when turned off.
+//	tasks: The plan being worked on, or an unfinished one of the conversation.
 type shared struct {
 	mu        sync.Mutex
 	pending   map[string]chan toolAnswer
@@ -122,6 +158,8 @@ type shared struct {
 	maxCost   float64
 	base      *slog.Logger
 	session   *tools.Session
+	counts    *toolcounts.Counts
+	tasks     atomic.Pointer[taskPlan]
 }
 
 // spent returns the run's total cost so far.
@@ -172,23 +210,33 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 	r.begin()
 	messages := append(append([]models.Message{system(r.instructions(), r.computer())}, r.history...), input)
 	r.firstNew = 1 + len(r.history)
+	if r.spec.findTools {
+		r.pickFromConversation(input)
+	}
+	r.thinkBeforeRisk()
 	reserve := r.spec.timeout * 15 / 100
 	base := 0
 	cutOffs := 0
 	for step := 1; ; step++ {
+		r.transcript = messages
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if added := r.takeMessages(ctx); len(added) > 0 {
 			messages = append(messages, added...)
+			r.s.tasks.Load().hear()
 			base = step - 1
+			for _, m := range added {
+				r.pickMore(m.Text())
+			}
+			r.transcript = messages
 		}
 		local := step - base
 		if r.s.maxCost > 0 && r.s.spent() >= r.s.maxCost {
-			return nil, models.Fail(models.CodeLimitExceeded, "the run reached max_cost_usd ($%.4f)", r.s.maxCost)
+			return nil, tooCostly("the run", r.s.maxCost)
 		}
 		if r.spec.maxCost > 0 && r.cost >= r.spec.maxCost {
-			return nil, models.Fail(models.CodeLimitExceeded, "%s reached its max_cost_usd ($%.4f)", r.spec.name, r.spec.maxCost)
+			return nil, tooCostly(r.spec.name, r.spec.maxCost)
 		}
 		if r.clock.left() <= 0 {
 			return nil, errors.Join(errTimedOut, context.DeadlineExceeded)
@@ -198,13 +246,49 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 		if forced {
 			messages = append(messages, models.Message{Role: models.RoleUser, Parts: []models.Part{{Text: finalNote}}})
 		}
+		if r.overPlan(messages) && (!r.dropReady() || r.overPlan(messages)) {
+			r.fitResults(ctx, messages)
+		}
 		r.transcript = messages
 		completion, err := r.step(ctx, messages)
 		if errors.Is(err, errInterrupted) {
 			continue
 		}
+		if allowed, asked, ok := tooBigForPlan(err); ok {
+			r.learnPlan(messages, allowed, asked)
+			if r.dropReady() || r.fitResults(ctx, messages) {
+				step--
+				continue
+			}
+		}
+		if _, _, _, ok := tooBig(err); ok && r.dropReady() {
+			step--
+			continue
+		}
+		if name, why, ok := refusedArguments(err); ok {
+			note, stop := r.repairArguments(name, why)
+			if stop != nil {
+				return nil, stop
+			}
+			step--
+			messages = append(messages, models.Message{Role: models.RoleUser, Parts: []models.Part{{Text: note}}})
+			continue
+		}
+		if name, ok := refusedTool(err); ok {
+			note, stop := r.repairTool(name)
+			if stop != nil {
+				return nil, stop
+			}
+			step--
+			messages = append(messages, models.Message{Role: models.RoleUser, Parts: []models.Part{{Text: note}}})
+			continue
+		}
+		if err != nil && r.waitForLimit(ctx, err, reserve) {
+			step--
+			continue
+		}
 		if err != nil {
-			return nil, err
+			return nil, r.explainSize(err)
 		}
 		if completion.FinishReason == models.FinishLength && len(completion.ToolCalls) == 0 && !final && cutOffs < mostCutOffs {
 			cutOffs++
@@ -222,8 +306,17 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 			}
 			continue
 		}
+		if note := r.unfinishedPlan(); len(completion.ToolCalls) == 0 && !final && note != "" {
+			if text := strings.TrimSpace(completion.Text); text != "" {
+				r.updates = append(r.updates, text)
+				messages = append(messages, models.Message{Role: models.RoleAssistant, Parts: []models.Part{{Text: completion.Text}}})
+			}
+			messages = append(messages, models.Message{Role: models.RoleUser, Parts: []models.Part{{Text: note}}})
+			continue
+		}
 		if len(completion.ToolCalls) == 0 || final {
 			r.transcript = messages
+			r.tellToConnect(ctx, r.missing(completion.Text))
 			return r.completed(completion, final && len(completion.ToolCalls) > 0), nil
 		}
 		if text := strings.TrimSpace(completion.Text); text != "" {
@@ -241,11 +334,26 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 			calls = calls[:len(calls)-1]
 			r.log.Warn("the model's reply was cut off while writing a tool call; it was told to write in parts", "tool", cut.Name)
 		}
-		messages = append(messages, r.runTools(ctx, calls)...)
+		results := r.runTools(ctx, calls)
+		r.countFailures(results)
+		messages = append(messages, results...)
+		r.applyDrops(messages)
 		if cut != nil {
 			messages = append(messages, toolError(*cut, cutOffNote))
 		}
 	}
+}
+
+// tooCostly ends a run that reached its cost limit: plain words for the person, the setting for the developer.
+func tooCostly(who string, limit float64) error {
+	amount := fmt.Sprintf("$%.2f", limit)
+	if limit < 0.01 {
+		amount = fmt.Sprintf("$%.4f", limit)
+	}
+	return &models.Error{Code: models.CodeLimitExceeded,
+		Message: "I stopped because this task reached its cost limit of " + amount + ". Ask me to continue, or ask for a smaller part of it.",
+		ForDeveloper: fmt.Sprintf("%s reached max_cost_usd (%s); raise it with Agent(max_cost_usd=...), or use a model that costs less",
+			who, amount)}
 }
 
 // remember returns what the thread's memory should keep from this run: the user's messages, the
@@ -253,7 +361,7 @@ func (r *run) execute(ctx context.Context, input models.Message) (*agentosv1.Run
 func (r *run) remember(done *agentosv1.RunCompleted) []models.Message {
 	var kept []models.Message
 	for _, m := range r.transcript[r.firstNew:] {
-		if m.Role == models.RoleUser && (m.Text() == finalNote || m.Text() == fullNote) {
+		if m.Role == models.RoleUser && (m.Text() == finalNote || m.Text() == fullNote || strings.HasPrefix(m.Text(), toolNoteStart) || strings.HasPrefix(m.Text(), planNoteStart)) {
 			continue
 		}
 		kept = append(kept, m)
@@ -286,12 +394,13 @@ func (r *run) completed(last models.Completion, incomplete bool) *agentosv1.RunC
 // step makes one model call, streaming its text, with fallback across models.
 func (r *run) step(ctx context.Context, messages []models.Message) (models.Completion, error) {
 	in := models.ChatInput{
-		Model:        r.spec.model,
+		Model:        r.modelNow(),
 		Messages:     messages,
 		Tools:        r.toolDefs(),
 		Labels:       r.labels,
 		RequirePrice: r.spec.maxCost > 0 || r.s.maxCost > 0,
 		LongReplies:  true,
+		Thinking:     r.thinking(),
 	}
 	stepCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -471,6 +580,9 @@ func (j *utf8Joiner) flush() string {
 // account adds one model call's usage and cost to the agent's own count and to the run's.
 func (r *run) account(model string, c models.Completion) {
 	r.steps++
+	for _, d := range r.toolDefs() {
+		r.toolTokens += tokensOf(d)
+	}
 	r.charge(model, c)
 }
 
@@ -506,12 +618,14 @@ func add(total *models.Usage, u models.Usage) {
 // Fields:
 //
 //	missing: What the call needs that the person has not allowed for the run yet.
+//	why: The model's reason for the call, for the person.
 type pendingCall struct {
 	index     int
 	call      models.ToolCall
 	tool      tool
 	arguments string
 	missing   []tools.Need
+	why       string
 }
 
 // runTools checks every call, runs the valid ones at the same time, except sensitive ones, which run
@@ -519,27 +633,61 @@ type pendingCall struct {
 func (r *run) runTools(ctx context.Context, calls []models.ToolCall) []models.Message {
 	results := make([]models.Message, len(calls))
 	var sensitive []pendingCall
+	var signIns []pendingSignIn
 	var wg sync.WaitGroup
 	for i, c := range calls {
 		t, known := r.spec.tools[c.Name]
 		if r.team != nil && reserved(c.Name) {
 			t, known = crewAgentSchemas[c.Name], true
 		}
+		if r.spec.findTools && c.Name == findToolsName {
+			t, known = findToolsTool, true
+		}
+		if r.engineReads(c.Name) {
+			t, known = readMoreTool, true
+		}
+		if r.readsOld(c.Name) {
+			t, known = readOldTool, true
+		}
 		switch {
 		case i >= maxToolCallsPerStep:
 			results[i] = toolError(c, fmt.Sprintf("too many tool calls in one step; at most %d run at once", maxToolCallsPerStep))
+			continue
+		case !known && r.laterOf(c.Name) != "":
+			signIns = append(signIns, pendingSignIn{index: i, call: c, service: r.laterOf(c.Name), direct: true})
+			continue
+		case !known && r.spec.connectableOf(c.Name) != "":
+			results[i] = r.offerToConnect(ctx, c, []string{r.spec.connectableOf(c.Name)})
 			continue
 		case !known:
 			results[i] = toolError(c, fmt.Sprintf("there is no tool named %q", c.Name))
 			continue
 		}
-		arguments, err := t.checkArguments(c.Arguments)
+		asked, why := t.takeWhy(c.Arguments)
+		arguments, err := t.checkArguments(asked)
 		if err != nil {
 			results[i] = toolError(c, err.Error())
 			continue
 		}
 		r.toolCalls++
 		r.usedTool(c.Name)
+		if r.engineReads(c.Name) {
+			results[i] = r.readMore(c, arguments)
+			continue
+		}
+		if r.readsOld(c.Name) {
+			results[i] = r.readOld(ctx, c, arguments)
+			continue
+		}
+		if r.spec.findTools && c.Name == findToolsName {
+			if name := r.signInWanted(arguments); name != "" {
+				signIns = append(signIns, pendingSignIn{index: i, call: c, arguments: arguments, service: name})
+				continue
+			}
+			results[i] = r.findToolsCall(ctx, c, arguments)
+			continue
+		}
+		r.load(c.Name)
 		if reserved(c.Name) && c.Name != nextResult {
 			results[i] = r.crewAgentTool(ctx, c, arguments)
 			continue
@@ -556,7 +704,7 @@ func (r *run) runTools(ctx context.Context, calls []models.ToolCall) []models.Me
 			}
 		}
 		if t.sensitive() || len(missing) > 0 {
-			sensitive = append(sensitive, pendingCall{i, c, t, arguments, missing})
+			sensitive = append(sensitive, pendingCall{i, c, t, arguments, missing, why})
 			continue
 		}
 		wg.Add(1)
@@ -577,10 +725,17 @@ func (r *run) runTools(ctx context.Context, calls []models.ToolCall) []models.Me
 	go func() {
 		defer wg.Done()
 		for _, p := range sensitive {
-			results[p.index] = r.sensitiveCall(ctx, p.call, p.tool, p.arguments, p.missing)
+			results[p.index] = r.sensitiveCall(ctx, p.call, p.tool, p.arguments, p.missing, p.why)
 		}
 	}()
 	wg.Wait()
+	for _, p := range signIns {
+		if p.direct {
+			results[p.index] = r.callAfterSignIn(ctx, p.call, p.service)
+			continue
+		}
+		results[p.index] = r.signInAndFind(ctx, p.call, p.arguments, p.service)
+	}
 	return r.showPictures(results)
 }
 
@@ -600,7 +755,7 @@ func (r *run) callTool(ctx context.Context, c models.ToolCall, t tool, arguments
 	a, how, why := r.perform(ctx, c, t, arguments, "", "")
 	switch how {
 	case answered:
-		return withPictures(toolOutput(c, a.output), a.pictures)
+		return withPictures(toolOutput(c, tidy.Text(a.output)), a.pictures)
 	case reportedError:
 		return toolError(c, a.err)
 	}
@@ -661,10 +816,10 @@ func (r *run) canSee() bool {
 // SDK to run any other tool.
 func (r *run) perform(ctx context.Context, c models.ToolCall, t tool, arguments, actionID, key string) (toolAnswer, ending, string) {
 	if t.run == nil {
-		return r.dispatch(ctx, c, arguments, actionID, key)
+		return r.dispatch(ctx, c, t, arguments, actionID, key)
 	}
-	r.progress(ctx, agentosv1.ProgressKind_PROGRESS_KIND_TOOL_STARTED, c.Name, "Using "+c.Name)
-	defer r.progress(context.WithoutCancel(ctx), agentosv1.ProgressKind_PROGRESS_KIND_TOOL_FINISHED, c.Name, "Finished "+c.Name)
+	r.progress(ctx, agentosv1.ProgressKind_PROGRESS_KIND_TOOL_STARTED, c.Name, "Using "+t.label())
+	defer r.progress(context.WithoutCancel(ctx), agentosv1.ProgressKind_PROGRESS_KIND_TOOL_FINISHED, c.Name, "Finished "+t.label())
 	callCtx, cancel := context.WithTimeout(ctx, min(max(toolTimeout, t.timeout), r.clock.left()))
 	defer cancel()
 	if key == "" {
@@ -687,6 +842,7 @@ func (r *run) perform(ctx context.Context, c models.ToolCall, t tool, arguments,
 	output, err := t.run(callCtx, json.RawMessage(arguments))
 	switch {
 	case err == nil:
+		r.countUse(t)
 		shownMu.Lock()
 		defer shownMu.Unlock()
 		return toolAnswer{output: output, pictures: shown}, answered, ""
@@ -700,7 +856,7 @@ func (r *run) perform(ctx context.Context, c models.ToolCall, t tool, arguments,
 
 // dispatch asks the SDK to run one tool and waits for its answer, its deadline, or the end of the run;
 // an empty key is derived from the call.
-func (r *run) dispatch(ctx context.Context, c models.ToolCall, arguments, actionID, key string) (toolAnswer, ending, string) {
+func (r *run) dispatch(ctx context.Context, c models.ToolCall, t tool, arguments, actionID, key string) (toolAnswer, ending, string) {
 	callID, answer := r.register()
 	defer r.unregister(callID)
 	if key == "" {
@@ -717,7 +873,7 @@ func (r *run) dispatch(ctx context.Context, c models.ToolCall, arguments, action
 		ActionId:       actionID,
 		Agent:          r.spec.name,
 	}}}
-	r.progress(ctx, agentosv1.ProgressKind_PROGRESS_KIND_TOOL_STARTED, c.Name, "Using "+c.Name)
+	r.progress(ctx, agentosv1.ProgressKind_PROGRESS_KIND_TOOL_STARTED, c.Name, "Using "+t.label())
 	if err := r.emit(ctx, request); err != nil {
 		return toolAnswer{}, noAnswer, "the run ended before the tool could be asked to run"
 	}
@@ -725,7 +881,7 @@ func (r *run) dispatch(ctx context.Context, c models.ToolCall, arguments, action
 	defer timer.Stop()
 	select {
 	case a := <-answer:
-		r.progress(ctx, agentosv1.ProgressKind_PROGRESS_KIND_TOOL_FINISHED, c.Name, "Finished "+c.Name)
+		r.progress(ctx, agentosv1.ProgressKind_PROGRESS_KIND_TOOL_FINISHED, c.Name, "Finished "+t.label())
 		if a.err != "" {
 			return a, reportedError, ""
 		}
@@ -827,10 +983,14 @@ func system(instructions, computer string) models.Message {
 	return models.Message{Role: models.RoleSystem, Parts: []models.Part{{Text: strings.Join(parts, "\n\n")}}}
 }
 
-// computer describes this computer and the starting folder for the model, or "" without a session.
+// computer describes this computer and the starting folder to an agent that uses it, and only the date
+// to others; "" without a session.
 func (r *run) computer() string {
 	if r.s.session == nil {
 		return ""
+	}
+	if !r.spec.onComputer {
+		return tools.Today()
 	}
 	return r.s.session.Describe()
 }
@@ -841,17 +1001,14 @@ func toolOutput(c models.ToolCall, output string) models.Message {
 		output = "null"
 	}
 	if len(output) > maxResultBytes {
-		output = output[:maxResultBytes] + "\n[the rest of this result was cut because it was too long]"
+		output = tidy.Cut(output, maxResultBytes) + "\n[the rest of this result was cut because it was too long]"
 	}
 	return models.Message{Role: models.RoleTool, ToolCallID: c.ID, Parts: []models.Part{{Text: output}}}
 }
 
 // toolError reports a failed call to the model, so it can recover.
 func toolError(c models.ToolCall, message string) models.Message {
-	if len(message) > 2000 {
-		message = message[:2000]
-	}
-	return models.Message{Role: models.RoleTool, ToolCallID: c.ID, IsError: true, Parts: []models.Part{{Text: "Error: " + message}}}
+	return models.Message{Role: models.RoleTool, ToolCallID: c.ID, IsError: true, Parts: []models.Part{{Text: "Error: " + tidy.Cut(message, 2000)}}}
 }
 
 // idempotencyKey is stable for one call of one run.

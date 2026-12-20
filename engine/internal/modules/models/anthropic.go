@@ -7,6 +7,8 @@ import (
 	"iter"
 	"net/http"
 	"strings"
+
+	"github.com/nexalware/nexalware-agentos/engine/internal/tidy"
 )
 
 // AnthropicVersion is the pinned Messages API version.
@@ -132,10 +134,7 @@ func searchSources(raw json.RawMessage) []Source {
 
 // boundedText caps text from a provider.
 func boundedText(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
+	return tidy.Cut(s, n)
 }
 
 // Stream runs one chat completion as a stream.
@@ -246,6 +245,9 @@ func (p *Anthropic) payload(req Request) (map[string]any, error) {
 	}
 	if len(req.Stop) > 0 {
 		payload["stop_sequences"] = req.Stop
+	}
+	if req.Thinking != "" {
+		payload["output_config"] = map[string]any{"effort": string(req.Thinking)}
 	}
 	if len(req.Tools) > 0 || req.WebSearch {
 		tools := make([]map[string]any, 0, len(req.Tools)+1)
