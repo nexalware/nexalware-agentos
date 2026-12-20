@@ -36,7 +36,7 @@ Run it on your laptop, server, or board. Build agents that can reason, use tools
 
 Supports OpenAI, Anthropic, Groq, OpenAI-compatible APIs, and local models through Ollama. Your API keys, prompts, and data stay under your control and never pass through Nexalware.
 
-**See it in action:** [AgentOS Connect](https://github.com/nexalware/agentos-connect) is a chat app built on AgentOS that you can clone and run. People connect their own tools, approve every change, and talk to it by voice.
+**See it in action:** [AgentOS Connect](https://github.com/nexalware/agentos-connect) is a chat app built with AgentOS. Clone it, run it, connect your own tools, it ask for your approval before any actions happen, and interact with your agent using text or voice.
 
 ## Quick start
 
